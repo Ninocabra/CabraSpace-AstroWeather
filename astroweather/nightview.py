@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import math
 from dataclasses import dataclass
 
@@ -54,6 +55,8 @@ CLOUD_EVENT_THRESHOLD = 40.0
 # obvious. ZoneInfo carries the summer-time change, so this stays right across
 # the last Sunday of October without anyone remembering it.
 LOCAL = ZoneInfo("Europe/Madrid")
+
+logger = logging.getLogger("astroweather.nightview")
 
 # Terciles measured on this site's own archive, so "good" means good HERE.
 # Aerosol optical depth over 22,625 hours of CAMS, and sky background over
@@ -347,8 +350,11 @@ def build(day: dt.datetime | None = None, site: Site = NERPIO, *,
             # fallo era transitorio -- la rejilla son 49 peticiones seguidas --
             # pero lo que lo hizo invisible fue esta linea.
             points, payload = [], []
-            clouds_error = "%s: %s" % (type(exc).__name__, exc)
-            print("[nightview] rejilla de nubes NO disponible -- %s" % clouds_error)
+            # G6 (02-12-2026): al JSON publico solo el NOMBRE del tipo. El texto
+            # de la excepcion puede llevar rutas del runner, URLs con claves en
+            # la query o cuerpos de respuesta de un tercero; ese detalle va al log.
+            clouds_error = type(exc).__name__
+            logger.warning("rejilla de nubes NO disponible -- %s: %s", clouds_error, exc)
     grid_times = ([dt.datetime.fromisoformat(t).replace(tzinfo=dt.timezone.utc)
                    for t in payload[0]["hourly"]["time"]] if payload else [])
 

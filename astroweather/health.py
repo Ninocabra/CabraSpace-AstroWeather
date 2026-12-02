@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,7 @@ import numpy as np
 from . import nighttruth as NT
 
 UTC = dt.timezone.utc
+logger = logging.getLogger("astroweather.health")
 VERSION = 1
 FILENAME = "salud.json"
 LEVELS = ("ok", "aviso", "rojo")
@@ -339,7 +341,12 @@ def compute(root: Path | None = None, now: dt.datetime | None = None) -> dict:
         try:
             return fn()
         except Exception as error:          # noqa: BLE001 -- la salud no tumba la pasada
-            return {"nivel": "aviso", "motivo": f"no se pudo calcular: {type(error).__name__}: {error}"}
+            # G6 (02-12-2026): `marcador.json` es publico. Al JSON, solo el
+            # NOMBRE del tipo; el texto de la excepcion (rutas, URLs con claves,
+            # cuerpos de respuesta) va al log.
+            logger.warning("salud: no se pudo calcular %s -- %s: %s",
+                           name, type(error).__name__, error)
+            return {"nivel": "aviso", "motivo": f"no se pudo calcular: {type(error).__name__}"}
 
     def nota():
         scores = latest_scores(root)

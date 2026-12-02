@@ -32,6 +32,7 @@ import argparse
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -57,11 +58,38 @@ def _api_key() -> str:
     return leer_secreto("AEMET_API_KEY")
 
 
+# El segundo GET lo dicta el sobre que devuelve AEMET, es decir, un tercero. Solo
+# se sigue si es https y va a AEMET (G7, 02-12-2026): sin esto, un sobre
+# manipulado o un fallo aguas arriba haria que el runner pidiera cualquier URL.
+DATOS_HOST = "opendata.aemet.es"
+
+
+def _url_de_datos_valida(url) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        partes = urlsplit(url)
+        return (partes.scheme == "https" and partes.hostname == DATOS_HOST
+                and partes.username is None and partes.password is None
+                and partes.port in (None, 443))
+    except ValueError:
+        return False
+
+
 def _get(path: str, key: str):
-    """AEMET answers in two steps: a envelope with a temporary `datos` URL."""
+    """AEMET answers in two steps: a envelope with a temporary `datos` URL.
+
+    La clave va en la query (`api_key=`), que es lo que lleva meses funcionando.
+    G7 (02-12-2026) proponia la cabecera `api_key`: la doc propia de AEMET no se
+    pudo leer desde aqui (su ayuda y su swagger no cargan sin navegador) y solo
+    la confirman fuentes de terceros, y sin poder probarlo contra la API real no
+    se cambia lo que funciona. Pendiente de que alguien lo pruebe con su clave.
+    """
     envelope = requests.get(f"{BASE}{path}", params={"api_key": key}, timeout=60).json()
     if envelope.get("estado") != 200:
         return None, envelope.get("descripcion", "")
+    if not _url_de_datos_valida(envelope.get("datos")):
+        return None, "url de datos fuera de https://" + DATOS_HOST
     payload = requests.get(envelope["datos"], timeout=90)
     payload.encoding = "latin-1"      # AEMET does not serve UTF-8
     return payload.json(), ""
