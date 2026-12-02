@@ -50,14 +50,21 @@ jobs:
       # estas dos acciones solo se usan el checkout por defecto y
       # `python-version`, que se comportan igual, y lo que corre nuestro
       # codigo es Python, no Node.
-      - uses: actions/checkout@v5
+      # Las acciones van fijadas al SHA del commit (G3, auditoria del 02-12-2026):
+      # un tag se puede mover, un SHA no, y este job tiene `contents: write`.
+      # Aqui el checkout SI conserva sus credenciales: el paso de abajo hace
+      # `git push` con ellas.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
       - name: Instalar lo minimo
-        run: pip install --quiet requests pyarrow numpy
+        # Mismas versiones que `requirements-colector.txt` (G3): sin fijar, una
+        # version nueva entraba en un job con `contents: write` sin que nadie
+        # la mirase. `tests/test_g3_workflows_fijados.py` vigila que no se desvien.
+        run: pip install --quiet "requests~=2.34" "pyarrow~=25.0" "numpy~=2.4.4"
 
       - name: Descargar el ensemble
         run: python -m astroweather.workers.fetch_ensemble --days 7
