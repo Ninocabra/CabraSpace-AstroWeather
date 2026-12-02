@@ -242,10 +242,14 @@ jobs:
           fi
 
       - name: El motor
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # En este repo no se escribe (los push van con REPOS_TOKEN a los otros
+          # dos): no hay motivo para dejar el token en el .git/config del runner.
+          persist-credentials: false
 
       - name: El archivo (privado) -- es el disco que sobrevive a la pasada
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: Ninocabra/CabraSpace-AstroWeather-Archive
           token: ${{ secrets.REPOS_TOKEN }}
@@ -254,14 +258,14 @@ jobs:
           fetch-depth: 1
 
       - name: El repo de datos (publico) -- donde sale el producto
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: Ninocabra/CabraSpace-AstroWeather-Data
           token: ${{ secrets.REPOS_TOKEN }}
           path: datos
           fetch-depth: 1
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           # La misma que el escritorio: una diferencia de version de Python es
           # una diferencia de numeros esperando a que alguien la descubra.
@@ -288,7 +292,7 @@ jobs:
         # disco; aqui es la cache, que es gratis y no ensucia el historial.
         # Si se pierde, se pierde como mucho el raw de un dia: los valores ya
         # estan en `measurements`, que si viaja en cada pasada.
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: data/raw
           key: colector-raw-${{ github.run_id }}
@@ -299,7 +303,7 @@ jobs:
         # se versionan: viajan agrupadas por mes cerrado. Entre pasada y pasada
         # viven aqui, igual que el raw del dia. Si la cache se pierde, se
         # vuelven a pedir a Earth Engine, que las sigue sirviendo.
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: archivo/forecasts/**/*_weathernext3.parquet
           key: colector-weathernext-${{ github.run_id }}
@@ -342,9 +346,40 @@ jobs:
           done
 
       - name: Una pasada
+        # G1 (auditoria del 02-12-2026): el input NUNCA se interpola en el
+        # `run:`. Con `${{ github.event.inputs.forzar }}` pegado en el script,
+        # quien pudiera lanzar `workflow_dispatch` (el PAT de cron-job.org) metia
+        # comandos de shell con todos los secretos del job en el entorno. Ahora
+        # llega por `env`, se trocea SIN evaluar nada y cada nombre se compara con
+        # la lista blanca. La lista tiene que ser exactamente `scheduler.JOBS`:
+        # `tests/test_g1_workflow_forzar.py` lo comprueba.
+        env:
+          FORZAR: ${{ github.event.inputs.forzar }}
         run: |
-          python -m astroweather.colector \
-            ${{ github.event.inputs.forzar && format('--forzar {0}', github.event.inputs.forzar) || '' }}
+          set -euo pipefail
+          validos=(sensores ensemble weathernext forecast prediccion publicar nubes
+                   ahora aerosol aemet aemet_horario tess tess_vivo allsky polvo
+                   verificacion suelo nota techo_curva nube_curva modelo_d1
+                   seeing_terciles credenciales salud archivo)
+          args=()
+          set -f                      # sin globbing al trocear
+          nombres=(${FORZAR:-})       # solo troceo por espacios: no se evalua nada
+          set +f
+          for nombre in "${nombres[@]+"${nombres[@]}"}"; do
+            if [[ " ${validos[*]} " != *" ${nombre} "* ]]; then
+              # El nombre se limpia antes de repetirlo: nada de `::` ni de
+              # comandos de workflow colados en el log.
+              limpio="${nombre//[^A-Za-z0-9_]/?}"
+              echo "::error::Trabajo a forzar no reconocido: ${limpio:0:40}"
+              exit 1
+            fi
+            args+=("$nombre")
+          done
+          if [ "${#args[@]}" -gt 0 ]; then
+            python -m astroweather.colector --forzar "${args[@]}"
+          else
+            python -m astroweather.colector
+          fi
 
       - name: Tirar del raw local los dias que ya estan agrupados
         # Sin esto la cache crece para siempre: 48 paginas al dia que ya viven
@@ -367,7 +402,7 @@ jobs:
         # `always()` porque el raw ya raspado es dato aunque otro trabajo haya
         # fallado despues: tirarlo por un fallo ajeno seria perderlo del todo.
         if: always()
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: data/raw
           key: colector-raw-${{ github.run_id }}
@@ -376,7 +411,7 @@ jobs:
         # `always()`: una pasada ya pedida es dato aunque otro trabajo fallara
         # despues, y sin esto el mes se quedaria sin las horas de hoy.
         if: always()
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: archivo/forecasts/**/*_weathernext3.parquet
           key: colector-weathernext-${{ github.run_id }}
