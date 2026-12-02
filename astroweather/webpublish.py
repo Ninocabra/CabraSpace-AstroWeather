@@ -27,6 +27,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import logging
+import math
+import numbers
 import os
 import subprocess
 from pathlib import Path
@@ -39,6 +42,47 @@ from .webexport import build
 ENV_VAR = "ASTROWEATHER_DATA_REPO"
 DEFAULT_REPO = Path(__file__).resolve().parent.parent.parent / "AstroWeather-Data"
 FILENAME = "noche.json"
+
+logger = logging.getLogger("astroweather.webpublish")
+
+
+def sanear(valor, _ruta: str = "$") -> tuple:
+    """Copia de `valor` sin ningun float no finito, y cuantos se cambiaron.
+
+    `json.dumps` escribe `NaN` e `Infinity` por defecto y eso NO es JSON: el
+    `JSON.parse` de la web lanza y la pagina deja de cargar (G4, 02-12-2026).
+    Cada `NaN` pasa a `None` -- ausencia, que es lo que la web ya sabe pintar --
+    y el resto del fichero SE PUBLICA: perder la publicacion entera por un valor
+    malo es peor que publicarlo con un hueco. Cada cambio queda en el log con su
+    ruta, para que el valor malo se pueda perseguir hasta su origen.
+    """
+    cuantos = 0
+
+    def recorre(v, ruta):
+        nonlocal cuantos
+        if isinstance(v, dict):
+            return {k: recorre(x, f"{ruta}.{k}") for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [recorre(x, f"{ruta}[{i}]") for i, x in enumerate(v)]
+        if (isinstance(v, numbers.Real) and not isinstance(v, (bool, numbers.Integral))
+                and not math.isfinite(v)):
+            cuantos += 1
+            logger.warning("valor no finito (%r) en %s: se publica como null", float(v), ruta)
+            return None
+        return v
+
+    return recorre(valor, _ruta), cuantos
+
+
+def _volcar(payload: dict, **opciones) -> tuple[dict, str]:
+    """El payload saneado y su texto JSON, ESTRICTO (`allow_nan=False`).
+
+    Si algo no finito sobreviviera al saneado, `dumps` lanza en vez de escribir
+    un fichero que el navegador no puede leer.
+    """
+    limpio, _ = sanear(payload)
+    return limpio, json.dumps(limpio, allow_nan=False, ensure_ascii=False, **opciones)
+
 
 # Lo unico que cambia en cada pasada aunque no cambie la prevision. Comparar
 # con esto dentro convertiria el historial en un latido: un commit cada 6 h
@@ -86,6 +130,9 @@ def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
         return None
 
     payload = payload if payload is not None else build(site, nights=nights, root=root)
+    # Saneado ANTES de comparar: NaN != NaN, y un payload con un NaN repetido
+    # parecia cambiar en cada pasada y commiteaba un latido.
+    payload, texto = _volcar(payload, indent=1)
     destination = repo / FILENAME
     if destination.exists():
         try:
@@ -95,8 +142,7 @@ def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
         if previous is not None and _significant(previous) == _significant(payload):
             return None
 
-    destination.write_text(json.dumps(payload, indent=1, ensure_ascii=False),
-                           encoding="utf-8")
+    destination.write_text(texto, encoding="utf-8")
     _git(repo, "add", FILENAME)
     if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
         return None
@@ -146,6 +192,7 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
         "leido_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "sensores": _sensores(site, root),
     }
+    contenido, texto = _volcar(contenido, indent=1)
     destino = repo / FICHERO_AHORA
     if destino.exists():
         try:
@@ -157,8 +204,7 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
         if previo is not None and previo.get("sensores") == contenido["sensores"]:
             return None
 
-    destino.write_text(json.dumps(contenido, indent=1, ensure_ascii=False),
-                       encoding="utf-8")
+    destino.write_text(texto, encoding="utf-8")
     _git(repo, "add", FICHERO_AHORA)
     if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
         return None
@@ -198,6 +244,7 @@ def publicar_nubes(site: Site = NERPIO, *, repo: Path | None = None,
         from .cloudmap import build
         payload, _gasto = build(site)
 
+    payload, texto = _volcar(payload, separators=(",", ":"))
     destino = repo / FICHERO_NUBES
     if destino.exists():
         try:
@@ -211,8 +258,7 @@ def publicar_nubes(site: Site = NERPIO, *, repo: Path | None = None,
     # campo. Indentado esto pasa de 91 kB a mas de 300 sin anadir NADA legible
     # -- nadie va a leer a mano una cadena de 465 caracteres -- y el repo es
     # publico y se reescribe cuatro veces al dia.
-    destino.write_text(json.dumps(payload, ensure_ascii=False,
-                                  separators=(",", ":")), encoding="utf-8")
+    destino.write_text(texto, encoding="utf-8")
     _git(repo, "add", FICHERO_NUBES)
     if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
         return None
@@ -245,6 +291,7 @@ def publicar_marcador(*, payload: dict, repo: Path | None = None,
     repo = repo or repo_path()
     if repo is None:
         return None
+    payload, texto = _volcar(payload, indent=1)
     destino = repo / FICHERO_MARCADOR
     if destino.exists():
         try:
@@ -253,7 +300,7 @@ def publicar_marcador(*, payload: dict, repo: Path | None = None,
             previo = None
         if previo is not None and significant(previo) == significant(payload):
             return None
-    destino.write_text(json.dumps(payload, indent=1, ensure_ascii=False), encoding="utf-8")
+    destino.write_text(texto, encoding="utf-8")
     _git(repo, "add", FICHERO_MARCADOR)
     if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
         return None

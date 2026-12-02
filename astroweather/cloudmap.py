@@ -45,6 +45,7 @@ import time
 
 import requests
 
+from .numeros import finito
 from .site import NERPIO, Site
 
 MODELO = "ecmwf_ifs025"
@@ -167,10 +168,13 @@ def codificar(valores) -> str:
     """Un caracter por celda."""
     salida = []
     for v in valores:
+        # NaN, infinito o cadena -> SIN_DATO (G4). Antes `min(100.0, nan)` daba
+        # 100.0 y un NaN se publicaba como cielo cubierto.
+        v = finito(v)
         if v is None:
             salida.append(SIN_DATO)
             continue
-        nivel = int(round(max(0.0, min(100.0, float(v))) / PASO_CUANT))
+        nivel = int(round(max(0.0, min(100.0, v)) / PASO_CUANT))
         salida.append(chr(BASE + min(nivel, MAX_NIVEL)))
     return "".join(salida)
 
@@ -189,9 +193,10 @@ def _uv(velocidad, direccion):
     va: 0 grados es viento del norte, que sopla hacia el sur. El seno y el
     coseno llevan el signo cambiado por eso, y no es un despiste.
     """
+    velocidad, direccion = finito(velocidad), finito(direccion)
     if velocidad is None or direccion is None:
         return None, None
-    rad = math.radians(float(direccion))
+    rad = math.radians(direccion)
     return (-velocidad * math.sin(rad), -velocidad * math.cos(rad))
 
 
@@ -217,8 +222,8 @@ def montar_viento(respuestas: list, desde: int, cuantas: int,
             u, v = _uv(h[VIENTO["velocidad"]][k], h[VIENTO["direccion"]][k])
             fila_u.append(None if u is None else round(u + VIENTO_OFFSET))
             fila_v.append(None if v is None else round(v + VIENTO_OFFSET))
-            racha = h[VIENTO["racha"]][k]
-            fila_r.append(None if racha is None else round(float(racha)))
+            racha = finito(h[VIENTO["racha"]][k])
+            fila_r.append(None if racha is None else round(racha))
         us.append(codificar_niveles(fila_u))
         vs.append(codificar_niveles(fila_v))
         rachas.append(codificar_niveles(fila_r))
@@ -267,6 +272,22 @@ def _horas_publicadas(marcas: list[str], ahora: dt.datetime) -> tuple[int, int]:
     return 0, min(HORAS, len(marcas))
 
 
+def _marca_valida(marca) -> str:
+    """Una marca de tiempo del proveedor, comprobada antes de copiarla al JSON.
+
+    Se publicaba tal cual llegaba (G4): una cadena rara o un NaN acababan en
+    `horas`, y la pagina las lee como fechas. Si no es una fecha ISO se corta la
+    pasada entera -- mejor no publicar el campo que publicar horas inventadas.
+    """
+    if not isinstance(marca, str):
+        raise ValueError(f"marca de tiempo del proveedor no es texto: {type(marca).__name__}")
+    try:
+        dt.datetime.fromisoformat(marca)
+    except ValueError:
+        raise ValueError("marca de tiempo del proveedor no es una fecha ISO") from None
+    return marca
+
+
 def montar(respuestas: list, site: Site = NERPIO,
            ahora: dt.datetime | None = None) -> dict:
     """De lo que devuelve el proveedor al fichero que publica la web.
@@ -284,7 +305,7 @@ def montar(respuestas: list, site: Site = NERPIO,
 
     marcas = respuestas[0]["hourly"]["time"]
     desde, cuantas = _horas_publicadas(marcas, ahora)
-    horas = [marcas[k] + "Z" for k in range(desde, desde + cuantas)]
+    horas = [_marca_valida(marcas[k]) + "Z" for k in range(desde, desde + cuantas)]
 
     campos = {}
     for nombre, variable in CAMPOS.items():

@@ -29,6 +29,7 @@ import requests
 
 from ..archive import DATA_ROOT, store_raw, utcnow, write_canonical
 from ..invariants import is_fresh
+from ..numeros import finito
 from ..site import NERPIO, Site
 
 URL = "http://com1.astrocamp.es:81/cloud.html"
@@ -62,10 +63,9 @@ def _timestamp(text: str) -> datetime | None:
 
 
 def _number(text: str) -> float | None:
-    try:
-        return float(text)
-    except (TypeError, ValueError):
-        return None
+    """A float, or None. `float("nan")` and `float("inf")` PARSE, so a page that
+    prints them would otherwise reach the public JSON (G4, 02-12-2026)."""
+    return finito(text)
 
 
 def parse(page: str) -> dict:

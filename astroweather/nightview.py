@@ -34,6 +34,7 @@ from .ephem import (ASTRONOMICAL, moon_illumination, moon_phase_angle, moon_posi
                     night_for, sun_positions)
 from .extinction import evaluate as evaluate_transparency
 from .seeing import integrate
+from .numeros import finito
 from .site import NERPIO, Site
 from .queries import night_inputs, night_series
 from .skymodel import predict
@@ -239,8 +240,10 @@ def _site_weather(payload, index) -> dict:
         return {}
     hourly = payload[0].get("hourly", {})
     def at(key):
+        # Float finito o None (G4): un NaN, un infinito o una cadena del
+        # proveedor no pueden llegar al JSON ni a la resta del margen.
         series = hourly.get(key) or []
-        return series[index] if index < len(series) else None
+        return finito(series[index]) if index < len(series) else None
     humidity, dew, temperature = at("relative_humidity_2m"), at("dew_point_2m"), at("temperature_2m")
     margin = (round(temperature - dew, 1)
               if temperature is not None and dew is not None else None)

@@ -29,6 +29,7 @@ import requests
 from .ephem import (ASTRONOMICAL, moon_illumination, moon_phase_angle, moon_positions,
                     night_for, sun_positions)
 from .extinction import evaluate as evaluate_transparency
+from .numeros import finito
 from .moonsky import moon_brightness, nl_to_mag, mag_to_nl
 from .seeing import integrate
 from .site import NERPIO, Site
@@ -98,7 +99,9 @@ def project_clouds(points, payload, index: int) -> list[dict]:
                            ("mid", "cloud_cover_mid"),
                            ("low", "cloud_cover_low")):
             series = hourly.get(key) or []
-            cover = series[index] if index < len(series) else None
+            # Float finito o nada (G4): `nan < 5` es falso, asi que un NaN
+            # pasaba el filtro y se publicaba como parche de nube.
+            cover = finito(series[index]) if index < len(series) else None
             if not cover or cover < 5:
                 continue
             if distance == 0:

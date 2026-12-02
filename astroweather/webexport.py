@@ -30,6 +30,7 @@ from .advice import Conditions, evaluate as evaluate_advice
 from .roofcalibration import load_calibrator
 from .ephem import moon_illumination, moon_positions, night_for
 from .extinction import evaluate as evaluate_transparency
+from .numeros import finito
 from .queries import DATA_ROOT, night_inputs, night_series
 from .seeing import integrate
 from . import site_now
@@ -709,15 +710,31 @@ RANGOS = {
     "presion": (700.0, 950.0),
     "cielo_ir": (-60.0, 30.0),
     "cielo_indice": (-50.0, 100.0),
+    # Direccion en grados y margen de rocio (temperatura - punto de rocio): no
+    # se rescatan del archivo, pero un valor fuera de rango no se publica.
+    "viento_dir": (0.0, 360.0),
+    "margen_rocio": (-70.0, 75.0),
 }
 
 
+def _redondeado(valor, decimales: int) -> float | None:
+    """`round` de un float finito, o None si lo que llego no lo es."""
+    numero = finito(valor)
+    return None if numero is None else round(numero, decimales)
+
+
 def _plausible(campo: str, valor) -> bool:
-    """Si el valor cae dentro de lo que ese sensor puede medir de verdad."""
-    if valor is None:
+    """Si el valor cae dentro de lo que ese sensor puede medir de verdad.
+
+    Un NaN, un infinito o una cadena NO son plausibles (G4, 02-12-2026): con
+    `float(valor)` a secas una cadena lanzaba y un NaN pasaba cualquier
+    comparacion como "falso" por casualidad, no por diseno.
+    """
+    numero = finito(valor)
+    if numero is None:
         return False
     minimo, maximo = RANGOS.get(campo, (float("-inf"), float("inf")))
-    return minimo <= float(valor) <= maximo
+    return minimo <= numero <= maximo
 
 
 DESDE_ARCHIVO = {
@@ -800,14 +817,12 @@ def _sensores(site: Site, root=None) -> dict | None:
                       if ahora else None),
         "medido_utc": (ahora.t_utc.isoformat(timespec="seconds")
                        if ahora and ahora.t_utc else None),
-        "antiguedad_min": (round(ahora.age_minutes, 1)
-                           if ahora and ahora.age_minutes is not None else None),
+        "antiguedad_min": _redondeado(getattr(ahora, "age_minutes", None), 1),
         "fresco": bool(ahora and ahora.meteo_fresh),
         "temperatura": getattr(ahora, "t_out", None),
         "humedad": getattr(ahora, "rh_out", None),
         "punto_rocio": getattr(ahora, "dew_point", None),
-        "margen_rocio": (round(ahora.dew_margin, 1)
-                         if ahora and ahora.dew_margin is not None else None),
+        "margen_rocio": _redondeado(getattr(ahora, "dew_margin", None), 1),
         "riesgo_rocio": getattr(ahora, "dew_risk", "desconocido"),
         "viento_ms": getattr(ahora, "wind_ms", None),
         "viento_dir": getattr(ahora, "wind_dir", None),
@@ -824,6 +839,15 @@ def _sensores(site: Site, root=None) -> dict | None:
         "incompleto": getattr(ahora, "missing_note", None) if ahora else "sin respuesta",
     }
 
+    # Lo que entra de fuera se coacciona a float finito ANTES de mirar nada
+    # (G4): una cadena o un NaN no pueden llegar al JSON ni a una resta.
+    for campo in (*DESDE_ARCHIVO, "viento_dir", "margen_rocio", "antiguedad_min"):
+        panel[campo] = finito(panel.get(campo))
+    # `margen_rocio` y `viento_dir` no se rescatan del archivo, pero tampoco se
+    # publican fuera de rango; el margen se vuelve a derivar mas abajo si se puede.
+    for campo in ("viento_dir", "margen_rocio"):
+        if not _plausible(campo, panel[campo]):
+            panel[campo] = None
     # Se sustituye lo que falta Y lo que no puede ser: un cero de viento con la
     # pagina a medias no es calma, es una lectura que no llego.
     faltan = [campo for campo in DESDE_ARCHIVO
