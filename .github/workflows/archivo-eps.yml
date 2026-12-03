@@ -43,6 +43,7 @@ permissions:
 jobs:
   archivar:
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # ~1 min de media (cabecera); sin tope, un cuelgue gasta minutos con contents: write
     steps:
       # v5 y v6 corren sobre Node 24. Las anteriores (checkout@v4,
       # setup-python@v5) declaran Node 20, que GitHub ya esta retirando y
@@ -58,13 +59,13 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Instalar lo minimo
         # Mismas versiones que `requirements-colector.txt` (G3): sin fijar, una
         # version nueva entraba en un job con `contents: write` sin que nadie
         # la mirase. `tests/test_g3_workflows_fijados.py` vigila que no se desvien.
-        run: pip install --quiet "requests~=2.34" "pyarrow~=25.0" "numpy~=2.4.4"
+        run: pip install --quiet -r requirements-eps.txt
 
       - name: Descargar el ensemble
         run: python -m astroweather.workers.fetch_ensemble --days 7
