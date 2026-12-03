@@ -242,14 +242,14 @@ jobs:
           fi
 
       - name: El motor
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # En este repo no se escribe (los push van con REPOS_TOKEN a los otros
           # dos): no hay motivo para dejar el token en el .git/config del runner.
           persist-credentials: false
 
       - name: El archivo (privado) -- es el disco que sobrevive a la pasada
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Ninocabra/CabraSpace-AstroWeather-Archive
           token: ${{ secrets.REPOS_TOKEN }}
@@ -258,7 +258,7 @@ jobs:
           fetch-depth: 1
 
       - name: El repo de datos (publico) -- donde sale el producto
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Ninocabra/CabraSpace-AstroWeather-Data
           token: ${{ secrets.REPOS_TOKEN }}
