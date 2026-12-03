@@ -16,7 +16,7 @@
 # poder auditarlo despues.
 astropy~=8.0.1
 cdsapi~=0.7.7
-duckdb~=1.5.5
+duckdb~=2.0.1
 # WeatherNext 3 (`fetch_weathernext`). Fuera del colector del 17 al 25-09-2026:
 # Google solo habia dado acceso a una cuenta de usuario. El 25-09-2026 lo concedio a
 # la cuenta de servicio y el trabajo corre aqui con EE_SERVICE_ACCOUNT_KEY.
