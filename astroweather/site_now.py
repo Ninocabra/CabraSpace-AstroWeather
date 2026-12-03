@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 import requests
 
 from .invariants import data_quality, is_fresh
+from .numeros import finito
 from .site import NERPIO, Site
 from .workers.scrape_astrocamp import URL, _rows, _sky_verdict, _tables, parse
 
@@ -58,6 +59,24 @@ from .workers.scrape_astrocamp import URL, _rows, _sky_verdict, _tables, parse
 # the true margin at the glass is smaller than the one computed here.
 DEW_MARGIN_WATCH = 3.0     # degC: real risk of fogging
 DEW_MARGIN_CRITICAL = 1.0  # degC: fogging is close to certain
+
+
+def dew_risk_of(margin) -> str:
+    """'desconocido' | 'bajo' | 'vigilar' | 'crítico' for a margin in degC.
+
+    A margin that is not a finite number is UNKNOWN, never 'bajo': with NaN every
+    comparison is False and the old chain fell through to the safe answer, which
+    told the web there was no fogging risk exactly when nothing had been read
+    (G4b, 03-12-2026).
+    """
+    margin = finito(margin)
+    if margin is None:
+        return "desconocido"
+    if margin < DEW_MARGIN_CRITICAL:
+        return "crítico"
+    if margin < DEW_MARGIN_WATCH:
+        return "vigilar"
+    return "bajo"
 
 # The five blocks `parse` returns; a good download has all of them.
 PAGE_SECTIONS = ("cloudwatchers", "meteo", "roofs", "safety_log", "open_hours")
@@ -212,9 +231,12 @@ class SiteNow:
         which radiates to the sky and sits below air temperature -- so this is
         an optimistic bound on the margin at the corrector.
         """
-        if self.t_out is None or self.dew_point is None:
+        # Coerced first (G4b): a string reading raised TypeError here and a NaN
+        # became a NaN margin that every threshold below read as "no risk".
+        t_out, dew_point = finito(self.t_out), finito(self.dew_point)
+        if t_out is None or dew_point is None:
             return None
-        return self.t_out - self.dew_point
+        return finito(t_out - dew_point)
 
     @property
     def dew_risk(self) -> str:
@@ -223,14 +245,7 @@ class SiteNow:
         Thresholds are literature/practice, not site calibration: see
         DEW_MARGIN_WATCH above.
         """
-        margin = self.dew_margin
-        if margin is None:
-            return "desconocido"
-        if margin < DEW_MARGIN_CRITICAL:
-            return "crítico"
-        if margin < DEW_MARGIN_WATCH:
-            return "vigilar"
-        return "bajo"
+        return dew_risk_of(self.dew_margin)
 
     @property
     def dew_warning(self) -> str | None:

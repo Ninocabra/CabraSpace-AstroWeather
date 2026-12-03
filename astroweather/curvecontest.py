@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from dataclasses import asdict
 from pathlib import Path
 
@@ -50,6 +51,17 @@ import numpy as np
 from . import nighttruth as NT
 from .site import NERPIO
 from .skill import NightBootstrap, auc, brier
+
+logger = logging.getLogger("astroweather.curvecontest")
+
+
+def _no_se_pudo_ajustar(error: Exception) -> str:
+    """El texto que va al registro de decisiones, y de ahi a `marcador.json`
+    (publico). Solo el NOMBRE del tipo: el mensaje de la excepcion puede llevar
+    rutas, URLs o datos (G6 lo cerro en `health.guard`; esta era la misma fuga por
+    otro camino, G4b). El detalle va al log."""
+    logger.warning("no se pudo ajustar la aspirante -- %s: %s", type(error).__name__, error)
+    return f"no se pudo ajustar la aspirante ({type(error).__name__}); detalle en el log"
 
 UTC = dt.timezone.utc
 DATASET = "curve_decisions"
@@ -227,7 +239,7 @@ def roof_duel(root: Path | None = None, *, now: dt.datetime | None = None,
             challenger = RC.fit(months, pairs)
         except ValueError as error:
             challenger = None
-            reason = f"no se pudo ajustar la aspirante: {error}"
+            reason = _no_se_pudo_ajustar(error)
 
     record = {"site_id": NERPIO.site_id, "date": now.date(), "decided_utc": now,
               "curve": "techo", "k_nights": k, "margin": margin,
@@ -390,7 +402,7 @@ def cloud_duel(root: Path | None = None, *, model: str = "ecmwf_ifs025",
             challenger = C.fit([r[1:] for r in train], model=model)
         except ValueError as error:
             record.update({"decision": "se_queda",
-                           "reason": f"no se pudo ajustar la aspirante: {error}"})
+                           "reason": _no_se_pudo_ajustar(error)})
             if write:
                 log_decision(record, root)
             return record

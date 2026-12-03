@@ -33,6 +33,7 @@ import datetime as dt
 import json
 from pathlib import Path
 
+from .numeros import volcar
 from .queries import DATA_ROOT
 from .scheduler import JOBS, TALLY, _configure_logging, guarded, logger
 
@@ -86,7 +87,9 @@ def escribir_estado(estado: dict[str, dt.datetime], root: Path | None = None) ->
     salud = leer_salud(root)
     if salud is not None:
         contenido["salud"] = salud
-    ruta.write_text(json.dumps(contenido, indent=1, ensure_ascii=False), encoding="utf-8")
+    # `leer_salud` usa `json.loads`, que ACEPTA NaN: un `salud.json` viejo lo
+    # traeria hasta aqui. Por `volcar`, como todo JSON publico (G4b).
+    ruta.write_text(volcar(contenido, indent=1)[1], encoding="utf-8")
     return ruta
 
 

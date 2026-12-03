@@ -28,12 +28,11 @@ import argparse
 import datetime as dt
 import json
 import logging
-import math
-import numbers
 import os
 import subprocess
 from pathlib import Path
 
+from . import numeros
 from .site import NERPIO, Site
 from .webexport import build
 
@@ -46,42 +45,11 @@ FILENAME = "noche.json"
 logger = logging.getLogger("astroweather.webpublish")
 
 
-def sanear(valor, _ruta: str = "$") -> tuple:
-    """Copia de `valor` sin ningun float no finito, y cuantos se cambiaron.
-
-    `json.dumps` escribe `NaN` e `Infinity` por defecto y eso NO es JSON: el
-    `JSON.parse` de la web lanza y la pagina deja de cargar (G4, 02-12-2026).
-    Cada `NaN` pasa a `None` -- ausencia, que es lo que la web ya sabe pintar --
-    y el resto del fichero SE PUBLICA: perder la publicacion entera por un valor
-    malo es peor que publicarlo con un hueco. Cada cambio queda en el log con su
-    ruta, para que el valor malo se pueda perseguir hasta su origen.
-    """
-    cuantos = 0
-
-    def recorre(v, ruta):
-        nonlocal cuantos
-        if isinstance(v, dict):
-            return {k: recorre(x, f"{ruta}.{k}") for k, x in v.items()}
-        if isinstance(v, (list, tuple)):
-            return [recorre(x, f"{ruta}[{i}]") for i, x in enumerate(v)]
-        if (isinstance(v, numbers.Real) and not isinstance(v, (bool, numbers.Integral))
-                and not math.isfinite(v)):
-            cuantos += 1
-            logger.warning("valor no finito (%r) en %s: se publica como null", float(v), ruta)
-            return None
-        return v
-
-    return recorre(valor, _ruta), cuantos
-
-
-def _volcar(payload: dict, **opciones) -> tuple[dict, str]:
-    """El payload saneado y su texto JSON, ESTRICTO (`allow_nan=False`).
-
-    Si algo no finito sobreviviera al saneado, `dumps` lanza en vez de escribir
-    un fichero que el navegador no puede leer.
-    """
-    limpio, _ = sanear(payload)
-    return limpio, json.dumps(limpio, allow_nan=False, ensure_ascii=False, **opciones)
+# `sanear` y `volcar` viven en `numeros` (G4b): los usan tambien `webexport`,
+# `health`, `colector`, `cloudmap` y `nightscore`, y `webpublish` importa
+# `webexport`. Los nombres de aqui se conservan por compatibilidad.
+sanear = numeros.sanear
+_volcar = numeros.volcar
 
 
 # Lo unico que cambia en cada pasada aunque no cambie la prevision. Comparar

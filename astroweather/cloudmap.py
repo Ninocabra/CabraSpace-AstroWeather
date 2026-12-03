@@ -45,7 +45,7 @@ import time
 
 import requests
 
-from .numeros import finito
+from .numeros import finito, volcar
 from .site import NERPIO, Site
 
 MODELO = "ecmwf_ifs025"
@@ -266,26 +266,43 @@ def _horas_publicadas(marcas: list[str], ahora: dt.datetime) -> tuple[int, int]:
     que ademas contradice al satelite, que ese si es medido."""
     corte = ahora.replace(minute=0, second=0, microsecond=0)
     for k, marca in enumerate(marcas):
-        cuando = dt.datetime.fromisoformat(marca).replace(tzinfo=dt.timezone.utc)
+        cuando = _parsear_marca(marca)
         if cuando >= corte:
             return k, min(HORAS, len(marcas) - k)
     return 0, min(HORAS, len(marcas))
 
 
-def _marca_valida(marca) -> str:
-    """Una marca de tiempo del proveedor, comprobada antes de copiarla al JSON.
+def _parsear_marca(marca) -> dt.datetime:
+    """La marca del proveedor como instante UTC con zona, o ValueError.
 
-    Se publicaba tal cual llegaba (G4): una cadena rara o un NaN acababan en
-    `horas`, y la pagina las lee como fechas. Si no es una fecha ISO se corta la
-    pasada entera -- mejor no publicar el campo que publicar horas inventadas.
+    Una marca sin zona es UTC (la peticion lleva `timezone=UTC`); una con zona o
+    con `Z` se convierte a UTC. Cualquier cosa que no sea texto, o texto que no
+    sea una fecha ISO, es ValueError y nunca TypeError ni OverflowError: el
+    llamador solo tiene que saber de un fallo.
     """
     if not isinstance(marca, str):
         raise ValueError(f"marca de tiempo del proveedor no es texto: {type(marca).__name__}")
     try:
-        dt.datetime.fromisoformat(marca)
-    except ValueError:
+        cuando = dt.datetime.fromisoformat(marca)
+        if cuando.tzinfo is None:
+            return cuando.replace(tzinfo=dt.timezone.utc)
+        return cuando.astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError):
         raise ValueError("marca de tiempo del proveedor no es una fecha ISO") from None
-    return marca
+
+
+def _marca_valida(marca) -> str:
+    """Una marca de tiempo del proveedor, comprobada y en la forma CANONICA
+    `AAAA-MM-DDTHH:MMZ` que lee la web.
+
+    Se publicaba tal cual llegaba (G4): una cadena rara o un NaN acababan en
+    `horas`, y la pagina las lee como fechas. Y aceptar las formas ISO con `Z`,
+    con desfase o solo fecha para despues pegarles otra `Z` daba "...ZZ", que el
+    navegador lee como Invalid Date (G4b): se parsea primero y se FORMATEA, no se
+    copia. Si no es una fecha ISO se corta la pasada entera -- mejor no publicar
+    el campo que publicar horas inventadas.
+    """
+    return _parsear_marca(marca).strftime("%Y-%m-%dT%H:%MZ")
 
 
 def montar(respuestas: list, site: Site = NERPIO,
@@ -305,7 +322,7 @@ def montar(respuestas: list, site: Site = NERPIO,
 
     marcas = respuestas[0]["hourly"]["time"]
     desde, cuantas = _horas_publicadas(marcas, ahora)
-    horas = [_marca_valida(marcas[k]) + "Z" for k in range(desde, desde + cuantas)]
+    horas = [_marca_valida(marcas[k]) for k in range(desde, desde + cuantas)]
 
     campos = {}
     for nombre, variable in CAMPOS.items():
@@ -411,7 +428,7 @@ def main() -> None:
     payload, gasto = build()
     if args.salida:
         with open(args.salida, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False)
+            fh.write(volcar(payload)[1])
     r = payload["rejilla"]
     print(f"[cloudmap] {r['nx']}x{r['ny']} celdas de {PASO} grados, "
           f"{len(payload['horas'])} horas desde {payload['horas'][0]} "

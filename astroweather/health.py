@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from . import nighttruth as NT
+from .numeros import finito, volcar
 
 UTC = dt.timezone.utc
 logger = logging.getLogger("astroweather.health")
@@ -113,7 +114,9 @@ def _worst(*levels: str) -> str:
 
 
 def _r(x, d=3):
-    return None if x is None or (isinstance(x, float) and not np.isfinite(x)) else round(float(x), d)
+    """`x` redondeado, o None si no es un numero finito (np.float32 incluido)."""
+    numero = finito(x)
+    return None if numero is None else round(numero, d)
 
 
 # --- la nota movil -----------------------------------------------------------------
@@ -162,6 +165,12 @@ def score_block(scores: dict, today: dt.date, prefix: str = "d0") -> dict:
     elif b > bc:
         out["nivel"], out["motivo"] = "rojo", (f"Brier {b:.3f} peor que la climatologia "
                                                f"{bc:.3f} en {len(window)} noches")
+    elif any(finito(x) is None for x in (b, bc, bss, accuracy, accuracy_clim)):
+        # Con NaN cada comparacion de abajo es False y caia en "ok" con un
+        # "BSS nan" de motivo (G4b). Indefinido NO es bueno: es aviso.
+        out["nivel"], out["motivo"] = "aviso", (
+            "la nota no se puede calcular: Brier o BSS indefinido "
+            "(datos no finitos o climatologia sin varianza)")
     elif bss < BSS_WARN or accuracy < accuracy_clim:
         out["nivel"], out["motivo"] = "aviso", (
             f"no bate a la climatologia con claridad (BSS {bss:+.2f}, acierto "
@@ -416,7 +425,7 @@ def last_nights(root: Path, today: dt.date, n: int = SCORE_WINDOW) -> list[dict]
 def write(block: dict, root: Path | None = None) -> Path:
     from .queries import DATA_ROOT
     path = Path(root or DATA_ROOT) / FILENAME
-    path.write_text(json.dumps(block, indent=1, ensure_ascii=False), encoding="utf-8")
+    path.write_text(volcar(block, indent=1)[1], encoding="utf-8")
     return path
 
 

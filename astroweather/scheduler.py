@@ -269,10 +269,14 @@ def _job_publish():
     cumpliendo -- lo que se escribe en disco ya esta escrito cuando falla el
     push -- pero sin pagar el calculo dos veces.
     """
+    from .numeros import sanear
     from .webexport import build, write
     from .webpublish import publish, repo_path
 
-    payload = build()
+    # Saneado UNA vez, aqui: lo que se escribe, lo que se publica y lo que
+    # `record_publication` guarda en el archivo es el mismo payload (G4b: la
+    # captura recibia el NO saneado y `_hours_json` escribia NaN).
+    payload, _ = sanear(build())
     local = write(payload=payload)
     if repo_path() is None:
         return f"{local} (sin repo de datos en esta maquina: no se publica)"

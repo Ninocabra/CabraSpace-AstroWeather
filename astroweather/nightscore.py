@@ -56,6 +56,7 @@ import json
 from pathlib import Path
 
 from . import nighttruth as NT
+from .numeros import volcar
 from .site import NERPIO
 
 UTC = dt.timezone.utc
@@ -102,9 +103,9 @@ def latest_scores(root: Path) -> dict[dt.date, dict]:
 # --- capturar lo publicado ------------------------------------------------------
 
 def _hours_json(hours: list[dict]) -> str:
-    return json.dumps([{"t": h["t"].isoformat(), "c": h["cloud"], "pc": h["p_clear"],
-                        "pu": h["p_usable"], "s": h["safe"], "l": h["limits"]}
-                       for h in hours], separators=(",", ":"), ensure_ascii=False)
+    return volcar([{"t": h["t"].isoformat(), "c": h["cloud"], "pc": h["p_clear"],
+                    "pu": h["p_usable"], "s": h["safe"], "l": h["limits"]}
+                   for h in hours], separators=(",", ":"))[1]
 
 
 def publication_rows(pub: dict, source: str, site_id: str = NERPIO.site_id,

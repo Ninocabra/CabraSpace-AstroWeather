@@ -30,7 +30,7 @@ from .advice import Conditions, evaluate as evaluate_advice
 from .roofcalibration import load_calibrator
 from .ephem import moon_illumination, moon_positions, night_for
 from .extinction import evaluate as evaluate_transparency
-from .numeros import finito
+from .numeros import finito, volcar
 from .queries import DATA_ROOT, night_inputs, night_series
 from .seeing import integrate
 from . import site_now
@@ -823,7 +823,7 @@ def _sensores(site: Site, root=None) -> dict | None:
         "humedad": getattr(ahora, "rh_out", None),
         "punto_rocio": getattr(ahora, "dew_point", None),
         "margen_rocio": _redondeado(getattr(ahora, "dew_margin", None), 1),
-        "riesgo_rocio": getattr(ahora, "dew_risk", "desconocido"),
+        "riesgo_rocio": "desconocido",   # se deriva del margen PUBLICADO, mas abajo
         "viento_ms": getattr(ahora, "wind_ms", None),
         "viento_dir": getattr(ahora, "wind_dir", None),
         "presion": getattr(ahora, "pressure", None),
@@ -860,7 +860,12 @@ def _sensores(site: Site, root=None) -> dict | None:
         valor = archivo.get(DESDE_ARCHIVO[campo])
         if valor is None:
             continue
-        panel[campo] = valor[0]
+        # Lo rescatado pasa por la misma puerta que lo vivo (G4b): un NaN, una
+        # cadena o un valor fuera de rango del archivo no se publica.
+        rescatado = finito(valor[0])
+        if not _plausible(campo, rescatado):
+            continue
+        panel[campo] = rescatado
         completados[campo] = valor[1].isoformat(timespec="seconds")
     # EL MARGEN DE ROCIO ES UNA RESTA, Y UNA RESTA EXIGE LA MISMA HORA. Con
     # AstroCamp caida el 31-08-2026 la temperatura se rescataba de AEMET (16:00
@@ -878,6 +883,10 @@ def _sensores(site: Site, root=None) -> dict | None:
             and panel["margen_rocio"] is None
             and _cuando("temperatura") == _cuando("punto_rocio")):
         panel["margen_rocio"] = round(panel["temperatura"] - panel["punto_rocio"], 1)
+    # El riesgo sale del margen que SE PUBLICA, no del de `site_now` (G4b): con
+    # temperatura NaN este decia "bajo" mientras `margen_rocio` iba a null, y un
+    # margen rederivado del archivo se quedaba en "desconocido".
+    panel["riesgo_rocio"] = site_now.dew_risk_of(panel["margen_rocio"])
     # LOS TECHOS TAMBIEN, pero lo que se rescata es el ESTADO y no la cuenta.
     # El archivo guarda `roof_open` como un booleano -- abierto o cerrado -- y no
     # los 18 de 18, asi que no se puede reconstruir "0/18" de ayer sin
@@ -921,7 +930,12 @@ def _fotometro_ahora(root=None) -> dict:
         return {}
     if not fila:
         return {"cielo_mag_medido": None, "cielo_mag_medido_utc": None}
-    return {"cielo_mag_medido": round(float(fila[0]), 2),
+    # Sin lectura finita no se publica la hora ni el instrumento: una marca de
+    # tiempo con la medida a null diria que se midio algo (G4b).
+    lectura = _redondeado(fila[0], 2)
+    if lectura is None or fila[1] is None:
+        return {"cielo_mag_medido": None, "cielo_mag_medido_utc": None}
+    return {"cielo_mag_medido": lectura,
             "cielo_mag_medido_utc": fila[1].isoformat(timespec="seconds"),
             "cielo_mag_instrumento": "TESS stars289"}
 
@@ -1134,8 +1148,9 @@ def write(path: Path | None = None, site: Site = NERPIO, *, nights: int = 2,
     path = path or DEFAULT_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = payload if payload is not None else build(site, nights=nights, root=root)
-    path.write_text(json.dumps(payload, indent=1, ensure_ascii=False),
-                    encoding="utf-8")
+    # Por `volcar`, como todo JSON publico (G4b): `noche.json` local es el que
+    # `publish` lee despues, y un NaN aqui no lo arreglaba nadie.
+    path.write_text(volcar(payload, indent=1)[1], encoding="utf-8")
     return path
 
 
