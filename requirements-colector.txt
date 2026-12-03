@@ -26,7 +26,7 @@ earthengine-api~=1.7.43
 # especies de aerosol: el escritorio lo tenia instalado, el runner no, y
 # el `except` del worker convertia el ModuleNotFoundError en una linea de
 # log que nadie leia mientras el trabajo se marcaba OK todos los dias.
-netCDF4~=1.7.4
+netCDF4~=1.7.5
 numpy~=2.4.4
 # Lee el PNG de polvo de AstroCamp (`fetch_astrocamp_dust`), que es la
 # unica forma en que publican ese sensor: no hay CSV ni API.
