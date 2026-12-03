@@ -68,6 +68,7 @@ def _simula(monkeypatch, url_datos):
     llamadas = []
 
     def get(url, **kw):
+        assert kw.get("allow_redirects") is False, "G7: no se siguen redirecciones"
         llamadas.append(url)
         if url.startswith(fetch_aemet.BASE):
             return _Resp({"estado": 200, "datos": url_datos})
@@ -88,6 +89,11 @@ def test_url_de_datos_legitima_se_sigue(monkeypatch):
     "https://evil.example.com/opendata/sh/abc",          # otro host
     "https://opendata.aemet.es.evil.com/x",              # sufijo enganoso
     "https://user@evil.com/x",
+    "https://user@opendata.aemet.es/opendata/sh/abc",    # userinfo
+    "https://@opendata.aemet.es/opendata/sh/abc",        # userinfo vacio
+    "https://opendata.aemet.es:8443/opendata/sh/abc",    # puerto
+    "https://sub.opendata.aemet.es/opendata/sh/abc",     # subdominio
+    "https://evil.com\\@opendata.aemet.es/x",            # barra invertida
     "https://evil.com/?h=opendata.aemet.es",
     "file:///etc/passwd",
     "",
@@ -99,3 +105,9 @@ def test_url_de_datos_ajena_no_se_pide(monkeypatch, url):
     payload, nota = fetch_aemet._get("/x", "KEY")
     assert payload is None and nota
     assert len(llamadas) == 1, "no debe hacerse el segundo GET"
+
+
+def test_url_de_datos_mayusculas_es_valida(monkeypatch):
+    llamadas = _simula(monkeypatch, "HTTPS://OPENDATA.AEMET.ES/opendata/sh/abc")
+    payload, _ = fetch_aemet._get("/x", "KEY")
+    assert payload == [{"ok": 1}] and len(llamadas) == 2

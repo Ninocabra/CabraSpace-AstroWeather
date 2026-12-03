@@ -28,6 +28,7 @@ NWP surface temperature carry a bias at this altitude.
 
 from __future__ import annotations
 
+import math
 import argparse
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -67,9 +68,15 @@ DATOS_HOST = "opendata.aemet.es"
 def _url_de_datos_valida(url) -> bool:
     if not isinstance(url, str):
         return False
+    # urlsplit descarta en silencio espacios y caracteres de control iniciales y
+    # requests recibiria la cadena cruda: se exige que la URL sea exactamente
+    # lo que se valida.
+    if url != url.strip() or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        return False
     try:
         partes = urlsplit(url)
         return (partes.scheme == "https" and partes.hostname == DATOS_HOST
+                and partes.path.startswith("/opendata/") and len(partes.path) > len("/opendata/")
                 and partes.username is None and partes.password is None
                 and partes.port in (None, 443))
     except ValueError:
@@ -85,12 +92,20 @@ def _get(path: str, key: str):
     la confirman fuentes de terceros, y sin poder probarlo contra la API real no
     se cambia lo que funciona. Pendiente de que alguien lo pruebe con su clave.
     """
-    envelope = requests.get(f"{BASE}{path}", params={"api_key": key}, timeout=60).json()
+    # Sin redirecciones: un 30x podria llevar el GET (con la clave en la query)
+    # a otro host o esquema saltandose la validacion de arriba.
+    respuesta = requests.get(f"{BASE}{path}", params={"api_key": key}, timeout=60,
+                             allow_redirects=False)
+    if 300 <= getattr(respuesta, "status_code", 200) < 400:
+        return None, f"redireccion HTTP {respuesta.status_code} no seguida"
+    envelope = respuesta.json()
     if envelope.get("estado") != 200:
         return None, envelope.get("descripcion", "")
     if not _url_de_datos_valida(envelope.get("datos")):
         return None, "url de datos fuera de https://" + DATOS_HOST
-    payload = requests.get(envelope["datos"], timeout=90)
+    payload = requests.get(envelope["datos"], timeout=90, allow_redirects=False)
+    if not 200 <= getattr(payload, "status_code", 200) < 300:
+        return None, f"HTTP {payload.status_code} en la url de datos"
     payload.encoding = "latin-1"      # AEMET does not serve UTF-8
     return payload.json(), ""
 
@@ -100,9 +115,10 @@ def _number(value) -> float | None:
     if value in (None, "", "Ip"):
         return 0.0 if value == "Ip" else None
     try:
-        return float(str(value).replace(",", "."))
+        numero = float(str(value).replace(",", "."))
     except ValueError:
         return None
+    return numero if math.isfinite(numero) else None     # float() acepta nan/inf
 
 
 def _to_rows(payload: list[dict], site: Site, station_id: str, retrieved_at: datetime):
