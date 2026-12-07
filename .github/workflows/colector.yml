@@ -292,7 +292,7 @@ jobs:
         # disco; aqui es la cache, que es gratis y no ensucia el historial.
         # Si se pierde, se pierde como mucho el raw de un dia: los valores ya
         # estan en `measurements`, que si viaja en cada pasada.
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: data/raw
           key: colector-raw-${{ github.run_id }}
@@ -303,7 +303,7 @@ jobs:
         # se versionan: viajan agrupadas por mes cerrado. Entre pasada y pasada
         # viven aqui, igual que el raw del dia. Si la cache se pierde, se
         # vuelven a pedir a Earth Engine, que las sigue sirviendo.
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: archivo/forecasts/**/*_weathernext3.parquet
           key: colector-weathernext-${{ github.run_id }}
