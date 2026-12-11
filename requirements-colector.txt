@@ -31,6 +31,6 @@ numpy~=2.4.4
 # Lee el PNG de polvo de AstroCamp (`fetch_astrocamp_dust`), que es la
 # unica forma en que publican ese sensor: no hay CSV ni API.
 pillow~=12.2.0
-pyarrow~=25.0.1
+pyarrow~=26.0.1
 requests~=2.34.2
 scipy~=1.18.1
