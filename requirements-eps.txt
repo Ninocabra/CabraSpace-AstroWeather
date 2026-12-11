@@ -2,6 +2,6 @@
 # y no en un `pip install` en linea para que Dependabot lo actualice (H6).
 # Mismas versiones que `requirements-colector.txt`: lo vigila
 # `tests/test_g3_workflows_fijados.py`. Tres componentes: `~=2.34` admitiria 2.99.
-numpy~=2.4.4
+numpy~=2.5.5
 pyarrow~=25.0.1
 requests~=2.34.2
