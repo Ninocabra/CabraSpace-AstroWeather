@@ -80,7 +80,8 @@ from .asof import NWP_LATENCY, AsOf, raw_ensemble_asof, raw_forecast_asof  # noq
 # comunes, porque la nota diaria (`nightscore.py`) y la aspirante de la curva
 # (`curvecontest.py`) tienen que medir EXACTAMENTE igual que este informe. Se
 # importan con su nombre de siempre para que nada de aqui cambie.
-from .skill import RESAMPLES, SEED, NightBootstrap, auc, brier, bss, sigmoid  # noqa: F401
+from .skill import (  # noqa: F401
+    RESAMPLES, SEED, NightBootstrap, auc, brier, bss, fit_logistic, sigmoid)
 from .nighttruth import (  # noqa: F401
     ALLSKY_CLEAR_STARS, DECISION_HOUR_UTC, allsky_hour_valid, OPEN_HOURS_MIN, aware,
     file_history, gated_usable, git, hour_ephemeris, hour_key, night_frames, night_of,
@@ -138,23 +139,6 @@ def kappa(matrix) -> float:
     observed = np.trace(m) / n
     expected = float((m.sum(0) * m.sum(1)).sum()) / n ** 2
     return (observed - expected) / (1 - expected) if expected < 1 else float("nan")
-
-
-def fit_logistic(X: np.ndarray, y: np.ndarray, ridge: float = RIDGE) -> np.ndarray:
-    """Logistica por IRLS con ridge en todo menos el intercepto."""
-    w = np.zeros(X.shape[1])
-    penalty = np.full(X.shape[1], ridge)
-    penalty[0] = 0.0
-    for _ in range(100):
-        p = sigmoid(X @ w)
-        weight = p * (1 - p) + 1e-9
-        hessian = X.T @ (X * weight[:, None]) + np.diag(penalty)
-        gradient = X.T @ (y - p) - penalty * w
-        step = np.linalg.solve(hessian, gradient)
-        w += step
-        if np.max(np.abs(step)) < 1e-8:
-            break
-    return w
 
 
 # --- carga de datos ----------------------------------------------------------

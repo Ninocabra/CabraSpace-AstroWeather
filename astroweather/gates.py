@@ -26,6 +26,14 @@ from datetime import datetime
 GUST_IDEAL = 4.2
 GUST_DEGRADED = 8.3
 GUST_CLOSE = 11.1
+# CON LA FORMULA DE CAPAS (`rooflayers.py`) el viento ya va dentro de la
+# probabilidad, y `GUST_CLOSE` no cierra nada. Solo queda un cierre duro, sobre la
+# racha PREVISTA sin corregir, donde la formula no tiene con que saber: 25 m/s
+# (90 km/h). La mayor racha prevista en el archivo del 27-08 al 23-12-2026 es
+# de 24,7 m/s; por encima no hay ni una hora de techo que ensene nada, y 25 m/s es
+# viento de temporal (fuerza 10 desde 24,5). No es un umbral de decision: con 18 m/s
+# y cielo limpio la formula ya da menos de un 25 %.
+GUST_EXTREME = 25.0
 # Precipitation probability above which the night is treated as wet.
 PRECIP_PROBABILITY_LIMIT = 30.0
 # CAPE that raises the risk flag. It never closes the roof on its own.
@@ -40,6 +48,9 @@ class Risk:
     name: str
     level: str            # 'ok' | 'watch' | 'blocked'
     reason: str
+    # Ya esta contado en la probabilidad de la hora: se avisa, pero no vuelve a
+    # descontar en `probability_usable`.
+    priced: bool = False
 
     @property
     def blocks(self) -> bool:
@@ -71,7 +82,8 @@ class SafetyVerdict:
 
 def _rain_risk(precipitation: float | None, probability: float | None,
                observed_rain: bool | None, hours_ahead: float,
-               precipitation_model: str | None = None) -> Risk:
+               precipitation_model: str | None = None,
+               in_probability: bool = False) -> Risk:
     """Rain, weighted by what can actually be known at that horizon."""
     if observed_rain:
         return Risk("lluvia", "blocked", "el sensor local está detectando lluvia")
@@ -84,13 +96,23 @@ def _rain_risk(precipitation: float | None, probability: float | None,
     if probability is not None and probability > PRECIP_PROBABILITY_LIMIT:
         # Far out, a high probability is a warning; close in, it is a decision.
         level = "blocked" if hours_ahead <= 6 else "watch"
-        return Risk("lluvia", level, f"probabilidad de lluvia {probability:.0f} %")
+        return Risk("lluvia", level, f"probabilidad de lluvia {probability:.0f} %",
+                    priced=in_probability)
     return Risk("lluvia", "ok", "sin lluvia prevista")
 
 
-def _wind_risk(gust: float | None) -> Risk:
+def _wind_risk(gust: float | None, in_probability: bool = False) -> Risk:
     if gust is None:
         return Risk("viento", "ok", "sin dato de racha")
+    if in_probability:
+        kmh = f"{gust * 3.6:.0f} km/h"
+        if gust >= GUST_EXTREME:
+            return Risk("viento", "blocked", f"rachas previstas de {kmh}: temporal")
+        if gust >= GUST_DEGRADED:
+            return Risk("viento", "watch",
+                        f"rachas previstas de {kmh}, ya contadas en la probabilidad",
+                        priced=True)
+        return Risk("viento", "ok", f"viento flojo ({kmh})")
     if gust >= GUST_CLOSE:
         return Risk("viento", "blocked",
                     f"rachas de {gust * 3.6:.0f} km/h, por encima del cierre")
@@ -124,12 +146,20 @@ def evaluate(*, t_utc: datetime, hours_ahead: float,
              cape: float | None = None,
              observed_rain: bool | None = None,
              hardware_ok: bool = True,
-             precipitation_model: str | None = None) -> SafetyVerdict:
-    """Safety verdict for one hour, with the reason attached to every risk."""
+             precipitation_model: str | None = None,
+             weather_in_probability: bool = False) -> SafetyVerdict:
+    """Safety verdict for one hour, with the reason attached to every risk.
+
+    `weather_in_probability` (formula de capas): la probabilidad de la hora ya
+    lleva dentro la racha y la probabilidad de lluvia. El viento entonces avisa y
+    no cierra (salvo `GUST_EXTREME`) y ninguno de los dos vuelve a descontar por
+    estar en vigilancia; la lluvia SIGUE cerrando igual, y la tormenta no cambia
+    porque el CAPE no entra en la formula. `gust` es la prevista, sin corregir.
+    """
     risks = [
         _rain_risk(precipitation, precipitation_probability, observed_rain, hours_ahead,
-                   precipitation_model),
-        _wind_risk(gust),
+                   precipitation_model, weather_in_probability),
+        _wind_risk(gust, weather_in_probability),
         _storm_risk(cape, precipitation_probability, hours_ahead),
     ]
     if not hardware_ok:
@@ -147,7 +177,8 @@ def probability_usable(clear_probability: float, verdict: SafetyVerdict) -> floa
     if not verdict.safe_to_open:
         return 0.0
     # A watched risk is not a blocker, but it does eat into the odds.
-    watches = sum(1 for risk in verdict.risks if risk.level == "watch")
+    # Salvo que la probabilidad ya lo lleve dentro (`Risk.priced`).
+    watches = sum(1 for risk in verdict.risks if risk.level == "watch" and not risk.priced)
     return float(clear_probability * (0.85 ** watches))
 
 

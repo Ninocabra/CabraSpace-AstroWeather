@@ -25,6 +25,25 @@ def sigmoid(z):
     return 1.0 / (1.0 + np.exp(-np.clip(z, -60, 60)))
 
 
+def fit_logistic(X: np.ndarray, y: np.ndarray, ridge: float = 1.0) -> np.ndarray:
+    """Logistica por IRLS con ridge en todo menos el intercepto. Vivia en
+    `hindcast.py`; desde el 23-12-2026 la usa tambien `rooflayers.py`, que corre
+    en el colector."""
+    w = np.zeros(X.shape[1])
+    penalty = np.full(X.shape[1], ridge)
+    penalty[0] = 0.0
+    for _ in range(100):
+        p = sigmoid(X @ w)
+        weight = p * (1 - p) + 1e-9
+        hessian = X.T @ (X * weight[:, None]) + np.diag(penalty)
+        gradient = X.T @ (y - p) - penalty * w
+        step = np.linalg.solve(hessian, gradient)
+        w += step
+        if np.max(np.abs(step)) < 1e-8:
+            break
+    return w
+
+
 def brier(p, o) -> float:
     p, o = np.asarray(p, float), np.asarray(o, float)
     return float(np.mean((p - o) ** 2)) if len(o) else float("nan")

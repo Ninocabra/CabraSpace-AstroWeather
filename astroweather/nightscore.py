@@ -53,12 +53,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import logging
 from pathlib import Path
 
 from . import nighttruth as NT
 from .numeros import volcar
 from .site import NERPIO
 
+logger = logging.getLogger("astroweather.nightscore")
 UTC = dt.timezone.utc
 FIRST_NIGHT = dt.date(2026, 8, 28)
 # Cada manana se rehacen las ultimas noches, no solo la de ayer: la tabla de
@@ -326,6 +328,8 @@ def merge(new: dict, stored: dict | None) -> dict:
     for prefix in ("d0", "dm1"):
         if row[f"{prefix}_published_utc"] is None and stored.get(f"{prefix}_published_utc"):
             row.update({f"{prefix}_{k}": stored.get(f"{prefix}_{k}") for k in _PUB_KEYS})
+    if row.get("shadow_json") is None:
+        row["shadow_json"] = stored.get("shadow_json")
     for key in ("phot", "cw", "sky", "consensus"):
         if (row[f"{key}_hours"] or 0) < (stored.get(f"{key}_hours") or 0):
             row[f"{key}_hours"] = stored[f"{key}_hours"]
@@ -422,6 +426,19 @@ def _same(a: dict, b: dict) -> bool:
     return True
 
 
+def _add_shadow(rows: list[dict], root: Path) -> None:
+    """Lo que decian las dos formulas del techo, para puntuarlas con la misma vara
+    (`formulashadow.summary`). Sin sombra, o si falla, la nota sale igual."""
+    from . import formulashadow
+    try:
+        dates = [r["date"] for r in rows]
+        shadow = formulashadow.read(root, min(dates), max(dates)) if dates else []
+        for r in rows:
+            r["shadow_json"] = formulashadow.issued(shadow, r["date"])
+    except Exception:                   # noqa: BLE001 -- la nota no depende de la sombra
+        logger.exception("nota: la sombra no se pudo leer")
+
+
 # --- las dos formas de correr -------------------------------------------------------
 
 def run_daily(root: Path | None = None, *, now: dt.datetime | None = None,
@@ -449,6 +466,7 @@ def run_daily(root: Path | None = None, *, now: dt.datetime | None = None,
     latest = max((t for t, _, _ in samples if t <= now), default=None)
     snaps = table_snapshots(root, archive_repo, latest, since)
     rows = score(nights, root=root, pubs=pubs, snapshots=snaps, now=now, origin="diario")
+    _add_shadow(rows, root)
     stored = latest_scores(root)
     rows = [merge(r, stored.get(r["date"])) for r in rows]
     new = [r for r in rows if r["date"] not in stored or not _same(r, stored[r["date"]])]

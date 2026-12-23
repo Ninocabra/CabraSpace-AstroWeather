@@ -376,6 +376,14 @@ def compute(root: Path | None = None, now: dt.datetime | None = None) -> dict:
     else:
         block["allsky_corte"] = guard("allsky", lambda: allsky_cut_block(root, now))
     block["curva_techo"] = guard("curva", lambda: decision_block(root, now))
+
+    def formulas():
+        # Informativo (23-12-2026): las dos formulas del techo contra lo que paso. Su
+        # `nivel` NO entra en el de la salud: la sombra no se publica.
+        from .formulashadow import summary
+        return summary(latest_scores(root), root, now)
+
+    block["formulas"] = guard("formulas", formulas)
     sensors = block["sensores"]
     sensor_levels = ([s["nivel"] for s in sensors.values()] if "nivel" not in sensors
                      else [sensors["nivel"]])

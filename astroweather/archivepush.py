@@ -51,12 +51,13 @@ from .queries import DATA_ROOT
 ENV_VAR = "ASTROWEATHER_ARCHIVE_REPO"
 DEFAULT_REPO = Path(__file__).resolve().parent.parent.parent / "AstroWeather-Archive"
 
-# Almacenes canonicos: Parquet de solo-anadir, se copian tal cual. Los tres
-# ultimos (26-10-2026) son el producto puntuandose a si mismo: lo publicado, la
-# nota de cada noche y las decisiones de la curva (`schema.py`). En el runner
+# Almacenes canonicos: Parquet de solo-anadir, se copian tal cual. Los cuatro
+# ultimos (26-10-2026; la sombra, 23-12) son el producto puntuandose a si mismo: lo publicado, la
+# nota de cada noche, las decisiones de la curva y lo que dice cada formula del
+# techo, se publique o no (`schema.py`). En el runner
 # viven enlazados dentro del clon del archivo, como los demas (`colector.yml`).
 MIRRORED = ("measurements", "forecasts", "daily_observations",
-            "night_publications", "night_scores", "curve_decisions")
+            "night_publications", "night_scores", "curve_decisions", "formula_shadow")
 
 # Raw que se agrupa por dia. Los scrapes porque llegan cada 5 minutos; la
 # allsky porque cada consulta trae 5 h de serie y las consultas se solapan
@@ -113,7 +114,7 @@ IGNORADOS = (
 ESTADO = "estado_colector.json"
 
 LOOSE = ("cloud_calibration.json", "cloud_calibration_weathernext3.json",
-         "roof_calibration.json", "open_hours_nerpio.json",
+         "roof_calibration.json", "roof_layers.json", "open_hours_nerpio.json",
          "roof_climatology.json", "sky_floor.json", "seeing_terciles.json",
          "estado_colector.json")
 

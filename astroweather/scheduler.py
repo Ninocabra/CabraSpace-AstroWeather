@@ -319,6 +319,13 @@ def _job_prediction():
     return archive_prediction.run(NERPIO)
 
 
+def _job_sombra():
+    """Las dos formulas del techo, archivadas y sin publicar. No falla nunca: un
+    trabajo fallido se reintenta cada media hora (`colector`) y esto no lo merece."""
+    from . import formulashadow
+    return formulashadow.run(NERPIO)
+
+
 def _job_forecast():
     from .workers import fetch_forecast
     counts = fetch_forecast.run(NERPIO, days=7)
@@ -540,6 +547,11 @@ JOBS: dict[str, Trabajo] = {
     # la noche. Diez minutos de periodo para que este vencido siempre: lo que
     # decide su ritmo de verdad es cada cuanto arranca el runner.
     "ahora": Trabajo(_job_ahora, timedelta(minutes=10)),
+    # La sombra: lo que habrian dicho las dos formulas del techo de esta noche y las
+    # cuatro siguientes (`formulashadow.py`). Al ritmo de `prediccion` y `publicar`,
+    # con los mismos datos, y DETRAS de todo lo que se publica: si tarda o falla, la
+    # web ya esta al dia.
+    "sombra": Trabajo(_job_sombra, timedelta(hours=6)),
     # CAMS encola, asi que una vez al dia y sin prisa.
     "aerosol": Trabajo(_job_aerosol, timedelta(hours=24)),
     "aemet": Trabajo(_job_aemet, timedelta(hours=24)),

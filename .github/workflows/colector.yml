@@ -315,20 +315,22 @@ jobs:
         # copiar 74 MB en cada pasada. `raw/` NO se enlaza a proposito -- ahi
         # van los ficheros sueltos del dia, que el archivo solo quiere
         # agrupados -- y el raw del fotometro tampoco sube (37 MB recuperables).
-        # Los tres ultimos (26-10-2026) son la nota de cada noche, lo publicado
-        # que puntua y las decisiones de la curva del techo: de solo anadir, como
-        # los demas, y sin enlace se escribirian en el disco que se destruye.
+        # Los cuatro ultimos son la nota de cada noche, lo publicado que puntua, las
+        # decisiones de la curva del techo (26-10-2026) y lo que dice cada formula del
+        # techo aunque no se publique (23-12-2026): de solo anadir, como los demas, y
+        # sin enlace se escribirian en el disco que se destruye.
         run: |
           mkdir -p data/raw
           for almacen in measurements forecasts daily_observations \
-                         night_publications night_scores curve_decisions; do
+                         night_publications night_scores curve_decisions \
+                         formula_shadow; do
             mkdir -p "archivo/$almacen"
             ln -sfn "$GITHUB_WORKSPACE/archivo/$almacen" "data/$almacen"
           done
           # Estado del producto: viaja como fichero suelto y vuelve al archivo
           # al final de la pasada (`archivepush.LOOSE`).
           for suelto in cloud_calibration.json cloud_calibration_weathernext3.json \
-                        roof_calibration.json \
+                        roof_calibration.json roof_layers.json \
                         open_hours_nerpio.json roof_climatology.json \
                         sky_floor.json seeing_terciles.json estado_colector.json; do
             # `if`, no `[ -f ] && cp`: con `bash -e` un test que falla en la
@@ -358,7 +360,7 @@ jobs:
         run: |
           set -euo pipefail
           validos=(sensores ensemble weathernext forecast prediccion publicar nubes
-                   ahora aerosol aemet aemet_horario tess tess_vivo allsky polvo
+                   ahora sombra aerosol aemet aemet_horario tess tess_vivo allsky polvo
                    verificacion suelo nota techo_curva nube_curva modelo_d1
                    seeing_terciles credenciales salud archivo)
           args=()

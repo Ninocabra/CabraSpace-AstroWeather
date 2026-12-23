@@ -235,18 +235,11 @@ def monthly_pairs(root: Path | None = None, open_hours_path: Path | None = None,
     return pairs
 
 
-def hourly_pairs(root: Path | None = None,
-                 site: Site = NERPIO) -> list[tuple[dt.datetime, float, float]]:
-    """(hora UTC, nube prevista %, fraccion de muestras con techo abierto).
-
-    Horas de NOCHE ASTRONOMICA (Sol < `DARK_SUN_ALTITUDE` a la media hora) con
-    al menos una muestra del scraper, y la nube del modelo del calibrador tal
-    como estaba en el archivo a las `ISSUE_CUTOFF_HOUR_UTC` del dia en que
-    empieza la noche: la ultima RECOGIDA anterior al corte (`asof.py`), no la
-    ultima fila de la etiqueta de pasada, que es la de las 21-23 UTC.
-    """
-    root = root or DATA_ROOT
-    connection = connect(root)
+def dark_roof_hours(connection, site: Site = NERPIO) -> list[tuple[dt.datetime, float]]:
+    """(hora UTC, fraccion de muestras con techo abierto) de las horas de NOCHE
+    ASTRONOMICA (Sol < `DARK_SUN_ALTITUDE` a la media hora) con al menos una
+    muestra del scraper. Es la verdad de esta curva y la de la formula de capas
+    (`rooflayers.py`): las dos se ajustan contra las mismas horas."""
     try:
         roof = connection.execute(r"""
             SELECT date_trunc('hour', t_utc) AS h,
@@ -264,18 +257,35 @@ def hourly_pairs(root: Path | None = None,
     hours = [h if h.tzinfo else h.replace(tzinfo=utc) for h, _ in roof]
     altitudes = [p.altitude for p in
                  sun_positions([h + dt.timedelta(minutes=30) for h in hours], site)]
+    return [(hour, float(open_fraction))
+            for hour, (_, open_fraction), altitude in zip(hours, roof, altitudes)
+            if altitude < DARK_SUN_ALTITUDE]
+
+
+def hourly_pairs(root: Path | None = None,
+                 site: Site = NERPIO) -> list[tuple[dt.datetime, float, float]]:
+    """(hora UTC, nube prevista %, fraccion de muestras con techo abierto).
+
+    Las horas de `dark_roof_hours`, y la nube del modelo del calibrador tal
+    como estaba en el archivo a las `ISSUE_CUTOFF_HOUR_UTC` del dia en que
+    empieza la noche: la ultima RECOGIDA anterior al corte (`asof.py`), no la
+    ultima fila de la etiqueta de pasada, que es la de las 21-23 UTC.
+    """
+    root = root or DATA_ROOT
+    connection = connect(root)
+    roof = dark_roof_hours(connection, site)
+    if not roof:
+        return []
     try:
         cloud = raw_forecast_asof(connection, root, BACKFILL_MODEL,
-                                  min(hours) - dt.timedelta(days=3))
+                                  roof[0][0] - dt.timedelta(days=3))
     except Exception:
         return []
     pairs = []
-    for hour, (_, open_fraction), altitude in zip(hours, roof, altitudes):
-        if altitude >= DARK_SUN_ALTITUDE:
-            continue
-        value = cloud.issued(hour.astimezone(utc).replace(tzinfo=None))
+    for hour, open_fraction in roof:
+        value = cloud.issued(hour.astimezone(dt.timezone.utc).replace(tzinfo=None))
         if value is not None:
-            pairs.append((hour, float(value[0]), float(open_fraction)))
+            pairs.append((hour, float(value[0]), open_fraction))
     return pairs
 
 
