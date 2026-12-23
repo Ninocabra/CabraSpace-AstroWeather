@@ -43,9 +43,9 @@ jobs:
       - run: python .github/pruebas/datos_inventados.py
       - run: python .github/pruebas/grupo.py ${{ matrix.parte }} 10
 
-  # Lo unico que pide photutils: el medidor de FWHM, que se lanza a mano. Aparte, para que
-  # lo demas corra con las librerias del colector y ni una mas.
-  fwhm:
+  # Lo que pide photutils (el medidor de FWHM) o apscheduler (el proceso vivo del escritorio).
+  # Aparte, para que lo demas corra con las librerias del colector y ni una mas.
+  aparte:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,5 +58,5 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-colector.txt
       - run: pip install --quiet -r requirements-colector.txt
-      - run: pip install --quiet "pytest~=9.1.1" "photutils~=3.0.0"
-      - run: python -m pytest -q -rs tests/test_fwhm.py
+      - run: pip install --quiet "pytest~=9.1.1" "photutils~=3.0.0" "apscheduler~=3.11.3"
+      - run: python .github/pruebas/grupo.py --aparte
