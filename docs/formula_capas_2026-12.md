@@ -86,8 +86,10 @@ a propósito, se detecta en el 69-73 % de las recogidas si es la baja, 87-89 % l
 2. **Poca nube y mucho viento** (racha prevista de 8 m/s o más): peca de optimista, 0,43
    contra 0,24 real entre 8 y 10 m/s, pero son 8 noches.
 3. A 4 días no llega Meteo-France: sale siempre con tres modelos.
-4. El ajuste no se renueva solo hasta que entre en el examen automático (mejora 7). La
-   interfaz está en la cabecera de `rooflayers.py`.
+4. El ajuste se renueva solo desde que está en el examen automático (trabajo
+   `formulas_ajuste`): cada día, y solo si el nuevo gana al de ayer. Si conviene publicarla lo
+   dice otro examen, `formula_examen`, con lo que archive la sombra
+   (`docs/aprendizaje_continuo.md`, sección 5).
 
 ## 5. La sombra
 
@@ -116,9 +118,8 @@ No hay que tocar nada más, y volver atrás no pierde datos. Antes de encenderla
 que existe `roof_layers.json` en el archivo (lo crea la primera pasada de la sombra); sin él
 sale la vigente con un aviso.
 
-Una consecuencia que hay que tener en cuenta al encenderla: el examen de la curva vigente
-(`curvecontest.roof_duel`) se rehace con la nube y las puertas de lo publicado, que pasarían a
-ser las de capas. Las de la vigente siguen en `formula_shadow`.
+Con ella encendida, el examen de la curva vigente (`curvecontest.roof_duel`) coge su nube y sus
+puertas de `formula_shadow`: las de lo publicado pasan a ser las de capas.
 
 ## 7. Repetir las cifras
 

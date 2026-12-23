@@ -21,7 +21,9 @@ que puede ser suya sin que el informe lo diga.
 
 COMO SE PUNTUA. `nightscore.run_daily` anota en `night_scores.shadow_json` la
 probabilidad de cada formula a las 16 UTC de 0 a 4 dias antes (la hora de lo publicado,
-`nighttruth.pick_publication`), y `summary` lo compara con el techo.
+`nighttruth.pick_publication`) y lo que se equivoco hora a hora, y `summary` lo compara con
+el techo. Si conviene cambiar la que se publica lo dice `formulacontest.examine`, con esas
+mismas notas.
 """
 
 from __future__ import annotations
@@ -119,7 +121,7 @@ def run(site: Site = NERPIO, root: Path | None = None, now: dt.datetime | None =
 # --- leer y puntuar ---------------------------------------------------------------------
 
 def read(root: Path | None, first: dt.date, last: dt.date) -> list[dict]:
-    """Las filas de las noches [first, last], sin las horas."""
+    """Las filas de las noches [first, last]."""
     import duckdb
     base = Path(root or DATA_ROOT) / DATASET
     if not base.is_dir() or not any(base.rglob("*.parquet")):
@@ -127,7 +129,8 @@ def read(root: Path | None, first: dt.date, last: dt.date) -> list[dict]:
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     cursor = con.execute(f"""
-        SELECT date, computed_utc, lead_days, formula, formula_used, p_open
+        SELECT date, computed_utc, lead_days, formula, formula_used, published, p_open,
+               cloud_model, hours_json
         FROM read_parquet('{base.as_posix()}/**/*.parquet', union_by_name=true)
         WHERE date BETWEEN ? AND ? AND p_open IS NOT NULL
         ORDER BY computed_utc
@@ -136,33 +139,93 @@ def read(root: Path | None, first: dt.date, last: dt.date) -> list[dict]:
     return [dict(zip(names, row)) for row in cursor.fetchall()]
 
 
-def issued(rows: list[dict], night: dt.date) -> str | None:
-    """Lo que decia cada formula de `night` a las DECISION_HOUR_UTC de 0 a 4 dias antes,
-    en el JSON de `night_scores.shadow_json`:
+def decisive_pass(rows: list[dict], night: dt.date, lead: int) -> dict | None:
+    """{formula: fila} de la pasada que vale para `night` a `lead` dias: la ultima de ESE
+    dia hasta las DECISION_HOUR_UTC que tenga todas las formulas. Si la sombra estuvo
+    parada, lo de dias anteriores no cuenta como dicho hoy."""
+    day = night - dt.timedelta(days=lead)
+    cutoff = dt.datetime(day.year, day.month, day.day, NT.DECISION_HOUR_UTC, tzinfo=UTC)
+    passes: dict = {}
+    for r in rows:
+        if (r["date"] == night and r["lead_days"] == lead
+                and NT.aware(r["computed_utc"]) <= cutoff):
+            passes.setdefault(r["computed_utc"], {})[r["formula"]] = r
+    whole = [k for k, v in passes.items() if set(v) == set(rooflayers.FORMULAS)]
+    return passes[max(whole)] if whole else None
 
-        {"0": {"vigente": 0.72, "capas": 0.81}, "1": {..., "caida": true}, ...}
 
-    `caida` quiere decir que la de capas no se pudo usar y contesto la vigente. Solo
-    entra una antelacion con las dos formulas de la MISMA pasada, y hecha ESE dia: si la
-    sombra estuvo parada, lo de dias anteriores no cuenta como dicho hoy."""
+def roof_by_hour(samples, night: dt.date) -> dict[dt.datetime, float]:
+    """{hora UTC: fraccion de lecturas con algun techo abierto} de las horas de noche
+    astronomica de `night`, de `nighttruth.roof_samples`. Las mismas horas y la misma
+    cuenta que `roofcalibration.dark_roof_hours`, sin releer el archivo entero."""
+    frame = NT.night_frames([night])[night]
+    if not frame["dusk"] or not frame["dawn"]:
+        return {}
+    seen: dict = {}
+    for when, opened, _ in samples:
+        hour = when.replace(minute=0, second=0, microsecond=0)
+        if frame["dusk"] < hour + dt.timedelta(minutes=30) < frame["dawn"]:
+            seen.setdefault(hour, []).append(1.0 if opened > 0 else 0.0)
+    return {h: sum(v) / len(v) for h, v in seen.items()}
+
+
+def _hourly_brier(chosen: dict, roof: dict[dt.datetime, float]) -> dict | None:
+    """El Brier hora a hora de cada formula esa noche, con lo que ensenaba (`pu`, con sus
+    puertas) y en las MISMAS horas: las que tienen las dos y lectura del techo."""
+    said = {f: {dt.datetime.fromisoformat(h["t"]): h["pu"]
+                for h in json.loads(r.get("hours_json") or "[]") if h["pu"] is not None}
+            for f, r in chosen.items()}
+    hours = sorted(set(roof).intersection(*said.values()))
+    if not hours:
+        return None
+    truth = np.array([1.0 if roof[h] >= 0.5 else 0.0 for h in hours])
+    return {"n": len(hours),
+            **{f: round(float(np.mean((np.array([p[h] for h in hours]) - truth) ** 2)), 4)
+               for f, p in said.items()}}
+
+
+def issued(rows: list[dict], night: dt.date, roof: dict | None = None) -> str | None:
+    """Lo que decia cada formula de `night` a las DECISION_HOUR_UTC de 0 a 4 dias antes
+    (`decisive_pass`), en el JSON de `night_scores.shadow_json`:
+
+        {"0": {"vigente": 0.72, "capas": 0.81, "publicada": "vigente",
+               "horas": {"n": 10, "vigente": 0.1412, "capas": 0.0931}},
+         "1": {..., "caida": true}, ...}
+
+    `caida` quiere decir que la de capas no se pudo usar y contesto la vigente, y
+    `publicada` cual de las dos se estaba publicando. `horas` es el Brier hora a hora
+    contra `roof` (`roof_by_hour`); sin lecturas del techo no sale."""
     out = {}
     for lead in LEADS:
-        day = night - dt.timedelta(days=lead)
-        cutoff = dt.datetime(day.year, day.month, day.day, NT.DECISION_HOUR_UTC, tzinfo=UTC)
-        passes: dict = {}
-        for r in rows:
-            if (r["date"] == night and r["lead_days"] == lead
-                    and NT.aware(r["computed_utc"]) <= cutoff):
-                passes.setdefault(r["computed_utc"], {})[r["formula"]] = r
-        whole = [k for k, v in passes.items() if set(v) == set(rooflayers.FORMULAS)]
-        if not whole:
+        chosen = decisive_pass(rows, night, lead)
+        if chosen is None:
             continue
-        chosen = passes[max(whole)]
         entry = {f: round(float(chosen[f]["p_open"]), 3) for f in rooflayers.FORMULAS}
         if chosen[rooflayers.FORMULA_LAYERS]["formula_used"] != rooflayers.FORMULA_LAYERS:
             entry["caida"] = True
+        shown = [f for f, r in chosen.items() if r.get("published")]
+        if shown:
+            entry["publicada"] = shown[0]
+        hourly = _hourly_brier(chosen, roof) if roof else None
+        if hourly:
+            entry["horas"] = hourly
         out[str(lead)] = entry
     return json.dumps(out, sort_keys=True, separators=(",", ":")) if out else None
+
+
+def published_entry(rows: list[dict], night: dt.date, formula: str) -> dict | None:
+    """Lo que la sombra archivo de `formula` el dia de `night`, con la forma de una noche
+    publicada (`nighttruth.parse_publication`). Es lo que necesita el examen de una formula
+    para rehacer sus noches cuando la que se publicaba era OTRA (`curvecontest.RoofCurve`):
+    la nube y las puertas de lo publicado no son las suyas."""
+    chosen = decisive_pass(rows, night, 0)
+    if chosen is None or chosen[formula]["formula_used"] != formula:
+        return None
+    row = chosen[formula]
+    return {"night": night, "p_open": float(row["p_open"]), "cloud_model": row["cloud_model"],
+            "hours": [{"t": NT.hour_key(dt.datetime.fromisoformat(h["t"])), "cloud": h["c"],
+                       "p_clear": h["p"], "p_usable": h["pu"], "safe": h["s"], "limits": h["l"]}
+                      for h in json.loads(row["hours_json"] or "[]")]}
 
 
 def _interval(difference: np.ndarray) -> list | None:

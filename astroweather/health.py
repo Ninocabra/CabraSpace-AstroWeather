@@ -691,13 +691,21 @@ def compute(root: Path | None = None, now: dt.datetime | None = None, *,
         from .formulashadow import summary
         return summary(latest_scores(root), root, now)
 
+    def examen():
+        from .curvecontest import decisions
+        from .formulacontest import health_block
+        return health_block(decisions(root), now)
+
     block["formulas"] = guard("formulas", formulas)
+    block["formulas"]["examen"] = guard("examen", examen)
     sensors = block["sensores"]
     sensor_levels = ([s["nivel"] for s in sensors.values()] if "nivel" not in sensors
                      else [sensors["nivel"]])
     block["nivel"] = _worst(block["nota"]["nivel"], *sensor_levels,
                             block["fuentes"]["nivel"], block["credenciales"]["nivel"],
                             block["allsky_corte"]["nivel"], block["curva_techo"]["nivel"])
+    # El del EXAMEN si entra: que la formula publicada pierda contra otra es cosa de Nino.
+    block["nivel"] = _worst(block["nivel"], block["formulas"]["examen"]["nivel"])
     return block
 
 

@@ -188,6 +188,25 @@ def _job_techo_curva():
     return summary(roof_duel())
 
 
+def _job_formulas_ajuste():
+    """El reajuste diario de las formulas que NO son la vigente (hoy, la de capas), con
+    la misma regla que `techo_curva`: cada una contra ella misma."""
+    from .curvecontest import summary
+    from .formulacontest import refit_others
+    return " || ".join(f"{name}: {summary(record)}" for name, record in refit_others().items())
+
+
+def _job_formula_examen():
+    """¿Conviene publicar otra formula? Lo recomienda y NO cambia nada: el interruptor
+    es `rooflayers.PUBLISHED_FORMULA` y lo mueve Nino (`formulacontest.py`)."""
+    from .formulacontest import run
+    exams = run()
+    for exam in exams:
+        if exam["decision"] == "cambiar":           # sale en la portada del run
+            print(f"::warning::[formula] {exam['frase']}")
+    return " || ".join(f"{exam['decision']}: {exam['frase']}" for exam in exams)
+
+
 def _job_nube_curva():
     """La curva P(despejado | nube) del fotometro, con la misma regla que la del
     techo: solo cambia si la aspirante gana (`curvecontest.cloud_duel`). Dos
@@ -632,6 +651,11 @@ JOBS: dict[str, Trabajo] = {
     # ganar a la vigente en esas noches (`curvecontest.py`). A las 10 y no a las
     # 8 para examinar con la nota de anoche ya escrita.
     "techo_curva": Trabajo(_job_techo_curva, timedelta(hours=24), desde_hora_utc=10),
+    # Las demas formulas del techo, con la misma regla, y detras el examen de si
+    # conviene publicar otra (`formulacontest.py`). Dos trabajos y no uno: si el ajuste
+    # falla y se reintenta en cada pasada, el examen no se repite con el.
+    "formulas_ajuste": Trabajo(_job_formulas_ajuste, timedelta(hours=24), desde_hora_utc=10),
+    "formula_examen": Trabajo(_job_formula_examen, timedelta(hours=24), desde_hora_utc=10),
     # La curva del fotometro (y la de WeatherNext), con la misma regla. SEMANAL y
     # no diaria: cuesta ~20 s (16 de ellos la verdad del fotometro, que crece
     # ~1,5 s por mes de serie) y la pasada de las 10 UTC ya lleva `nota` y
