@@ -12,6 +12,32 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 23-12-2026 (4) — El suelo del cielo subia solo
+
+**El fallo.** `fit_epoch_floor` mide cada dia el sesgo del modelo y se lo restaba al suelo
+que habia escrito la vispera. Desde el 30-08-2026 el modelo ya no usa ese numero, sino la
+serie por fechas, asi que restar no cambiaba el sesgo del dia siguiente: la misma correccion
+(0,01-0,04 mag) se sumaba cada dia. Al pasar de 22,5 el lector la rechazaba, entraba la
+constante 21,71 y vuelta a empezar. Caidas de 0,78 el 02-10, el 12-11 y el 14-12.
+
+**El arreglo.** Se resta al suelo que USO el modelo en esas horas. Medir dos veces lo mismo da
+lo mismo. Y un suelo imposible no se escribe: se queda el anterior y sale un aviso.
+
+**Medido** (107 ajustes, 30-08 a 22-12, sobre una copia del archivo): publicado, de 21,73 a
+22,52; con el arreglo, de 22,00 a 22,07, y 0,003 de cambio diario como mucho. La replica del
+calculo viejo clava el historial en 99 de 106 dias (0,002) y repite las tres caidas.
+
+**A que afectaba.** Solo al rendimiento de los objetos (`targets.py`): la puntuacion mediana
+iba de x0,68 (suelo en 22,49) a x1,28 (en 21,73; x1,35 con Luna llena). El orden de los diez
+primeros casi no cambiaba, pero si el veredicto: el 23-12, con Luna llena, «recomendado» habria
+salido en 0 objetos o en 13, segun el dia del ciclo, y con el arreglo en 6. No tocaba la
+probabilidad de abrir ni la verdad de nubes, que leen la serie.
+
+De paso, `fit_epoch_floor`, `fit_floor_series` y `photometer_bias` leen el suelo del archivo que
+se les pasa (`root`) y no el de `data/`. Tests: `tests/test_suelo_del_cielo.py`.
+
+---
+
 ## 23-12-2026 (3) — El examen compara fórmulas distintas, y recomienda
 
 **Cambio.** `formulacontest.py`: un registro de fórmulas del techo y dos exámenes. El

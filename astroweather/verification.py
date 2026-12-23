@@ -313,7 +313,7 @@ def photometer_bias(root=None, dias: int = VENTANA_FOTOMETRO_DIAS) -> dict:
     tiempos = [f[0].replace(tzinfo=dt.timezone.utc) for f in filas]
     medidos = [float(f[1]) for f in filas]
     diferencias = []
-    for punto, medido in zip(predict(tiempos, NERPIO), medidos):
+    for punto, medido in zip(predict(tiempos, NERPIO, root=root), medidos):
         # Solo noche cerrada y lectura fisicamente posible: de dia el fotometro
         # emite ceros y hay estaciones que se quedan clavadas en 13,25.
         if punto.is_night and punto.is_trustworthy and 16.0 < medido < 22.5:

@@ -232,7 +232,7 @@ def fit_floor_series(root=None, paso_dias: int = 120,
     if len(limpios) < FLOOR_MIN_HORAS:
         return {"medido": False, "n": len(limpios), "porque": "muy pocas horas limpias"}
 
-    predicciones = predict([t for t, _ in limpios], NERPIO)
+    predicciones = predict([t for t, _ in limpios], NERPIO, root=root)
     residuos = [(t, p.predicted_mag - m)
                 for (t, m), p in zip(limpios, predicciones)
                 if p.is_night and p.is_trustworthy]
@@ -251,7 +251,7 @@ def fit_floor_series(root=None, paso_dias: int = 120,
             # pasada parte del numero unico, la siguiente ya parte de la serie
             # y solo corrige lo que quede. Restar siempre el actual haria que
             # cada pasada volviera a aplicar la misma correccion.
-            usado = float(epoch_floor(centro))
+            usado = float(epoch_floor(centro, root))
             serie.append({
                 "centro": centro.isoformat(timespec="seconds"),
                 "suelo": round(usado - sum(dentro) / len(dentro), 3),
@@ -260,7 +260,7 @@ def fit_floor_series(root=None, paso_dias: int = 120,
             })
         centro += timedelta(days=paso_dias)
 
-    resultado = dict(_suelo_fichero())
+    resultado = dict(_suelo_fichero(root))
     resultado["serie"] = serie
     resultado["serie_ajustada_el"] = utcnow().isoformat()
     resultado["serie_paso_dias"] = paso_dias
@@ -325,11 +325,25 @@ def fit_epoch_floor(dias: int = FLOOR_VENTANA_DIAS, root=None) -> dict:
     from .skymodel import predict
     tiempos_limpios = [t for t, _ in limpios]
     medidos_limpios = [m for _, m in limpios]
-    diferencias = [p.predicted_mag - m
-                   for p, m in zip(predict(tiempos_limpios, NERPIO), medidos_limpios)
-                   if p.is_night and p.is_trustworthy]
-    sesgo = sum(diferencias) / len(diferencias) if diferencias else 0.0
-    suelo_usado = epoch_floor()
+    pares = [(p.predicted_mag - m, float(suelo))
+             for p, m, suelo in zip(predict(tiempos_limpios, NERPIO, root=root), medidos_limpios,
+                                    epoch_floor(tiempos_limpios, root))
+             if p.is_night and p.is_trustworthy]
+    if not pares:
+        return {"medido": False, "n": len(limpias), "porque": "el modelo no da ninguna hora fiable"}
+    sesgo = sum(d for d, _ in pares) / len(pares)
+    # EL SUELO QUE USO EL MODELO EN ESAS HORAS, no el que se escribio ayer. El modelo lee
+    # la serie desde el 30-08-2026; el sesgo se le seguia restando al numero de ayer, que
+    # ya no entraba en la cuenta. Nada lo frenaba: la misma correccion se sumaba cada dia,
+    # de 21,73 a 22,52, y al pasar de lo plausible (22,5) volvia a la constante. Tres
+    # vueltas en cuatro meses. Asi, medir dos veces lo mismo da lo mismo.
+    suelo_usado = sum(s for _, s in pares) / len(pares)
+    suelo = round(suelo_usado - sesgo, 3)
+    if _plausible(suelo) is None:
+        # Escribirlo seria cambiar un numero bueno por la constante: al leerlo se
+        # rechaza (`_suelo_actual`). Se queda el que habia, y se dice.
+        logger.warning("suelo del cielo: la medida da %.3f, imposible; se queda el anterior", suelo)
+        return {"medido": False, "n": len(limpias), "porque": f"suelo imposible: {suelo}"}
     n = len(limpias)
     # SE CONSERVA LO QUE YA HABIA, y no es un detalle: este trabajo corre cada
     # dia y `fit_floor_series` -- que mide la DERIVA y solo se lanza a mano --
@@ -338,16 +352,17 @@ def fit_epoch_floor(dias: int = FLOOR_VENTANA_DIAS, root=None) -> dict:
     # con ellos la unica forma de releer el pasado con el cielo que habia
     # entonces. Paso de verdad: la primera pasada del colector en GitHub dejo
     # el fichero con `serie: 0 puntos`.
-    resultado = dict(_suelo_fichero())
+    resultado = dict(_suelo_fichero(root))
     resultado.update({
         "medido": True,
         # El suelo que anula el sesgo. Restarlo es exacto porque el
         # desplazamiento es 1:1, no una aproximacion.
-        "suelo": round(suelo_usado - sesgo, 3),
+        "suelo": suelo,
         "mediana_medida": round(limpias[n // 2], 3),
         "sesgo_corregido": round(sesgo, 3),
-        "suelo_anterior": suelo_usado,
-        "n_sesgo": len(diferencias),
+        "suelo_del_modelo": round(suelo_usado, 3),
+        "suelo_anterior": epoch_floor(root=root),
+        "n_sesgo": len(pares),
         "n": n, "ventana_dias": dias,
         "p10": round(limpias[n // 10], 3), "p90": round(limpias[9 * n // 10], 3),
         "constante_anterior": NATURAL_FLOOR_MAG,

@@ -183,7 +183,7 @@ def test_la_medida_diaria_no_borra_la_deriva(tmp_path, monkeypatch):
                         lambda t, s=None: [fuera] * len(t))
     monkeypatch.setattr("astroweather.ephem.moon_positions",
                         lambda t, s=None: [fuera] * len(t))
-    monkeypatch.setattr("astroweather.skymodel.predict", lambda t, s=None: [
+    monkeypatch.setattr("astroweather.skymodel.predict", lambda t, s=None, root=None: [
         types.SimpleNamespace(predicted_mag=21.9, is_night=True, is_trustworthy=True)
         for _ in t])
 
