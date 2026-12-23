@@ -426,15 +426,19 @@ def _same(a: dict, b: dict) -> bool:
     return True
 
 
-def _add_shadow(rows: list[dict], root: Path) -> None:
+def _add_shadow(rows: list[dict], root: Path, samples=()) -> None:
     """Lo que decian las dos formulas del techo, para puntuarlas con la misma vara
-    (`formulashadow.summary`). Sin sombra, o si falla, la nota sale igual."""
+    (`formulashadow.summary`, `formulacontest.examine`). `samples` son las lecturas del
+    techo (`nighttruth.roof_samples`), para la nota hora a hora. Sin sombra, o si falla, la
+    nota sale igual."""
     from . import formulashadow
     try:
         dates = [r["date"] for r in rows]
         shadow = formulashadow.read(root, min(dates), max(dates)) if dates else []
+        scored = {s["date"] for s in shadow}
         for r in rows:
-            r["shadow_json"] = formulashadow.issued(shadow, r["date"])
+            roof = formulashadow.roof_by_hour(samples, r["date"]) if r["date"] in scored else None
+            r["shadow_json"] = formulashadow.issued(shadow, r["date"], roof)
     except Exception:                   # noqa: BLE001 -- la nota no depende de la sombra
         logger.exception("nota: la sombra no se pudo leer")
 
@@ -466,7 +470,7 @@ def run_daily(root: Path | None = None, *, now: dt.datetime | None = None,
     latest = max((t for t, _, _ in samples if t <= now), default=None)
     snaps = table_snapshots(root, archive_repo, latest, since)
     rows = score(nights, root=root, pubs=pubs, snapshots=snaps, now=now, origin="diario")
-    _add_shadow(rows, root)
+    _add_shadow(rows, root, samples)
     stored = latest_scores(root)
     rows = [merge(r, stored.get(r["date"])) for r in rows]
     new = [r for r in rows if r["date"] not in stored or not _same(r, stored[r["date"]])]
@@ -493,6 +497,9 @@ def backfill(root: Path, *, archive: Path, data_repo: Path, first: dt.date = FIR
     snaps = table_snapshots(archive, archive, latest)
     nights = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
     rows = score(nights, root=archive, pubs=pubs, snapshots=snaps, now=now, origin="relleno")
+    # La fila del relleno pasa a ser la vigente de su noche: sin esto, el examen de las
+    # formulas perderia de golpe todas las noches que llevaba en la sombra.
+    _add_shadow(rows, archive, samples)
     if write:
         captures = [row for p in pubs for row in publication_rows(p, "git noche.json",
                                                                   retrieved=now)]

@@ -42,7 +42,7 @@ QUE PASA SI FALTAN DATOS. Nunca un numero peor en silencio:
 EL INTERRUPTOR ES `PUBLISHED_FORMULA`, aqui y en ningun otro sitio. Sea cual sea,
 `formulashadow.py` calcula y archiva las dos en cada pasada.
 
---- PARA EL EXAMEN AUTOMATICO (mejora 7) -----------------------------------------
+--- PARA EL EXAMEN AUTOMATICO (`formulacontest.Layers`) ---------------------------
 
 Lo que hace falta para examinar y reajustar esta formula, igual que
 `curvecontest.roof_duel` hace con la curva vigente:
@@ -61,9 +61,9 @@ Lo que hace falta para examinar y reajustar esta formula, igual que
   `formula_shadow` guarda las dos formulas con sus puertas.
 * `refit(root)` = todo lo anterior sin examen: ajusta con todas las noches. No
   guarda nada; guardar lo decide quien llama.
-* OJO si algun dia se publica `capas`: `roof_duel` rehace la curva vigente con la
-  nube y las puertas de `night_publications`, y esas pasarian a ser las de esta
-  formula. Las de la vigente estan en `formula_shadow` (`formula='vigente'`).
+* Con `capas` publicada, `night_publications` lleva la nube y las puertas de esta
+  formula: `roof_duel` coge entonces las de la vigente de `formula_shadow`
+  (`formula='vigente'`).
 """
 
 from __future__ import annotations

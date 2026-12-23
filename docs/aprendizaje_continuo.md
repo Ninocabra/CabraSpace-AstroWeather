@@ -16,6 +16,11 @@ despues de publicar, archiva en `formula_shadow/` lo que dicen las DOS formulas 
 `night_scores.shadow_json` y el acumulado sale en `salud.formulas`. Que es la formula de
 capas y como se enciende: `docs/formula_capas_2026-12.md`.
 
+Y una sexta, los examenes de las formulas (`formulas_ajuste` y `formula_examen`,
+`formulacontest.py`, a diario detras de `techo_curva`): el primero reajusta la de capas con
+la regla de la seccion 2; el segundo dice si conviene PUBLICAR otra formula, y no la cambia.
+Seccion 5.
+
 La vara de medir y las verdades son las del retroanalisis: `skill.py` (Brier,
 AUC, remuestreo por noches) y `nighttruth.py` (marco de la noche, verdades de
 nubes y su consenso, verdad del techo, lo publicado). `hindcast.py` las importa
@@ -80,7 +85,7 @@ que empieza. Horas en h, fracciones 0-1, instantes en UTC.
 | `d0_outcome`, `d0_hit` | `acierto` / `falsa_alarma` / `sorpresa` / `cierre_bien`, y si el veredicto acerto |
 | `d0_brier`, `d0_hours_error`, `d0_hours_error_dark` | (p - abrio)^2; esperadas - techo; esperadas - techo con Sol < -18 |
 | `dm1_*` | lo mismo para la publicacion de la vispera |
-| `shadow_json` | lo que decian las dos formulas del techo a las 16 UTC de 0 a 4 dias antes: `{"0": {"vigente": 0.72, "capas": 0.81}, ...}`; `"caida": true` si la de capas no se pudo usar y contesto la vigente |
+| `shadow_json` | lo que decian las dos formulas del techo a las 16 UTC de 0 a 4 dias antes: `{"0": {"vigente": 0.72, "capas": 0.81}, ...}`; `"caida": true` si la de capas no se pudo usar y contesto la vigente. Desde el 23-12-2026, en cada antelacion, `publicada` (cual se publicaba) y `horas`: `{"n": 10, "vigente": 0.14, "capas": 0.09}`, el Brier hora a hora de esa noche en las horas oscuras con lectura del techo |
 | `table_seen_utc`, `table_json` | la version de la tabla de AstroCamp vigente al puntuar y su primer instante visto |
 
 Ejemplo (noche del 25-10-2026, del relleno):
@@ -206,7 +211,9 @@ techo) pierde por +0,136 y otra que dice siempre 0,99 por +0,026: las dos
 **La curva del fotometro** usa el mismo `compare` y el mismo registro desde el
 26-10-2026: seccion 4. En `curve_decisions`, `curve` vale tambien
 `fotometro` (ECMWF 0,25), `fotometro_weathernext3` y `modelo_d1` (solo medida;
-`decision` = el modelo ganador y la tabla de los tres en `challenger_json`).
+`decision` = el modelo ganador y la tabla de los tres en `challenger_json`). Desde el
+23-12-2026, tambien `techo_capas` (el reajuste de la de capas) y `formula_publicada` (el
+cambio de formula, seccion 5).
 
 ---
 
@@ -479,6 +486,145 @@ Gana WeatherNext en el punto, dentro del ruido; lo mismo que el examen del
 cada semana para decidir con un invierno delante. ICON: el corte del 21-11-2025
 se le aplica para comparar el mismo periodo; si su serie tiene un salto de
 escala propio: NO VERIFICADO.
+
+---
+
+## 5. ¿Conviene publicar otra formula? (`formulacontest.py`, 23-12-2026)
+
+**Por que.** El examen de la seccion 2 compara la formula de siempre con ella misma, vuelta a
+ajustar. En 53 examenes (27-10 a 22-12) no entro ninguna aspirante, y no podia ser de otra
+manera: asi no se descubre una formula mejor. Ahora hay dos preguntas con dos reglas.
+
+| | reajuste | cambio de formula |
+|---|---|---|
+| pregunta | ¿los mismos calculos, con numeros nuevos? | ¿otros calculos? |
+| trabajo | `techo_curva` (vigente) y `formulas_ajuste` (capas) | `formula_examen` |
+| se mide con | las ultimas 14 noches, rehechas | lo que la sombra ARCHIVO a su hora, nunca rehecho |
+| si gana | entra sola | **lo recomienda y no toca nada** |
+| en `curve_decisions` | `techo`, `techo_capas` | `formula_publicada`: `faltan_noches`, `seguir` o `cambiar` |
+
+El interruptor sigue siendo uno, `rooflayers.PUBLISHED_FORMULA`, y lo mueve Nino.
+
+### 5.1 La regla del cambio
+
+Cada noche con sombra y con verdad del techo da cuatro diferencias, aspirante menos
+publicada: el Brier hora a hora (media de sus horas de noche astronomica, con sus puertas) y
+el del veredicto de la noche; el mismo dia y la vispera. Se recomienda cambiar cuando:
+
+1. hay **45 noches** con las cuatro;
+2. hora a hora, el mismo dia o la vispera, gana al menos **0,01** y su ventaja pasa de
+   **3,25 errores estandar**;
+3. en ninguna de las cuatro va peor por mas de 0,01 y de un error estandar.
+
+Cuentan las ultimas **180 noches** desde que se publica la formula de ahora: al cambiar, la
+cuenta empieza de cero, porque las noches que sirvieron para elegirla ya votaron. Una vez
+recomendado, se mantiene mientras siga ganando por 0,01 sin estropear nada; si no, el aviso
+se encenderia y se apagaria cada dia. **La vuelta atras es el mismo examen**: con `capas`
+publicada, la aspirante es la de siempre.
+
+La sombra existe desde el dia en que se publica este motor. Hasta tener 45 noches el examen
+dice cuantas faltan y no recomienda nada, y las noches reconstruidas de abajo no cuentan.
+
+### 5.2 De donde salen los numeros
+
+`python tools/examen_formulas.py --root <archivo> --simular`: 51 noches reconstruidas (27-10
+a 21-12, las que tienen las cuatro diferencias), remuestreadas en rachas de 4 para inventar
+4.000 anios por caso.
+
+**Cuantas veces recomendaria cambiar en falso**, en % de anios, mirando cada dia y siendo las
+dos iguales. "Iguales" son las diferencias medidas sin su media:
+
+| Z | aspira capas | aspira la de siempre | nombres al azar |
+|---|---|---|---|
+| 1,96 | 23,7 | 46,2 | 35,0 |
+| 2,5 | 7,0 | 25,5 | 14,4 |
+| 3,0 | 1,3 | 12,9 | 4,0 |
+| **3,25** | **0,5** | **9,0** | **1,9** |
+| 3,5 | 0,2 | 6,2 | 0,9 |
+| 4,0 | 0,0 | 2,8 | 0,2 |
+
+La segunda columna es la peor porque las diferencias tienen una cola larga: la de siempre
+gana por poco casi todas las noches y pierde por mucho en unas pocas, y hasta que llega una de
+esas parece mejor de lo que es. Por eso el minimo es 45 noches (con 20 seria el 15,7 %) y la
+ventana 180 (con 90, el 19,8 %). Una falsa alarma cuesta poco: es una frase, no un cambio.
+
+**Cuantas noches hacen falta** (mediana / percentil 80):
+
+| | si la mejora es la medida | si es la mitad |
+|---|---|---|
+| **la regla (hora a hora)** | **72 / 100** | **323 / 628** |
+| con Z = 3 | 62 / 86 | 239 / 439 |
+| solo con el veredicto de la noche | 452 / 685 | mas de 1.000 |
+
+O sea: unos dos meses y medio si capas es tan buena como parece, y cerca de un anio si lo es
+la mitad, que es lo prudente: la mejora se midio en el mismo otonio en que se eligio la
+formula. **Que capas acierte mas el veredicto de la noche no esta demostrado, y con
+veredictos solos harian falta mas de 400 noches**: por eso deciden las horas, y el veredicto
+solo puede vetar. Vuelta atras: si tras un anio ganando pasa a perder lo mismo que ganaba, se
+avisa a las 150 noches (con ventana de 90, a las 87, a cambio de las falsas alarmas de arriba).
+
+**Lo que la simulacion no sabe**: solo ha visto un otonio. En verano, con casi todas las
+noches abiertas, cada noche ensenara menos y hara falta mas tiempo. Y esta hecha con UNA
+aspirante: con dos hay el doble de ocasiones de equivocarse, y toca repetirla.
+
+### 5.3 Que habria dicho este otonio (sombra RECONSTRUIDA)
+
+`python tools/examen_formulas.py --root <archivo> --repaso`: capas ajustada cada dia solo con
+noches anteriores y con las previsiones que habia a las 15 UTC; la vigente, lo publicado.
+
+| hasta la noche | noches | hora a hora, mismo dia | hora a hora, vispera | decision |
+|---|---|---|---|---|
+| 27-10 a 14-12 | 1 a 44 | | | `faltan_noches` |
+| 15-12 | 45 | -0,059 [-0,133, +0,015] | -0,018 [-0,105, +0,068] | `seguir` |
+| 21-12 | 51 | -0,053 [-0,119, +0,012] | -0,018 [-0,095, +0,058] | `seguir` |
+
+(El intervalo es de 3,25 errores estandar.) No habria recomendado cambiar ningun dia: la
+ventaja va por 2,6 errores estandar. La frase del ultimo dia:
+
+> En 52 noches, el mismo día la de capas ha acertado 50 de 52 y la publicada (la de la nube
+> total), 46; la víspera, 46 y 46 de 51. Hora a hora, el mismo día, la de capas se equivoca un
+> 36 % menos, pero todavía no basta para fiarse: seguimos con la publicada.
+
+### 5.4 El reajuste de capas
+
+La regla de la seccion 2 con sus propios pares (`rooflayers.training_pairs`) y su propio
+margen, **0,006**, con el mismo criterio: el p90 de lo que cambia el examen entre dos ajustes
+hechos con un dia de diferencia (0,0012 / 0,0060 / 0,0070 en p50 / p90 / p95, 54 dias). Con el
+0,02 de la vigente, la formula se queda con un ajuste viejo: 0,092 de Brier la noche siguiente
+contra 0,066 (51 noches; la diferencia con ajustar cada dia no sale del ruido en ninguno de
+los dos). `python tools/examen_formulas.py --root <archivo> --margen`.
+
+El de la vigente no cambia: las 53 decisiones, repetidas con las notas que habia cada dia,
+salen iguales (`--decisiones`). Y si algun dia se publica `capas`, la vigente se examina con
+la nube y las puertas que archivo la sombra (`formula_shadow`, `formula='vigente'`), no con
+las de `night_publications`, que serian las de la otra. Una noche sin sombra no se examina.
+
+### 5.5 Donde se ve
+
+`salud.formulas.examen`, en `marcador.json`: `motivo` es la frase; ademas `decision`,
+`noches`, `faltan`, `recomendado_desde`, `por_antelacion` (aciertos de cada una,
+`dif_veredicto`, `brier_hora`, `dif_hora`, `errores_estandar` y su intervalo a 3,25, y
+`sin_datos`, las noches en que capas no se pudo usar) y `reajustes`. `nivel` es `aviso` si
+recomienda cambiar, si no hay ningun examen de la formula publicada o si lleva mas de 2 dias
+parado, y este SI cuenta en el `nivel` general. Si recomienda, sale tambien como anotacion en
+la portada del run de Actions. A mano: `python -m astroweather.formulacontest --en-seco`.
+
+### 5.6 Anadir una formula
+
+Una clase con los nombres de `curvecontest.RoofCurve` (`curve`, `margin`, `path`, `load`,
+`exam_nights`, `fit`, `probability`) y su linea en `formulacontest.CANDIDATES` y `SPOKEN`: los
+dos examenes no se tocan. Aparte, lo que ya hacia falta para que se pueda publicar: su nombre
+en `rooflayers.FORMULAS`, su rama en `tonight.report` y un `modelo_nubes` que empiece por
+`<nombre>:`.
+
+### 5.7 Coste
+
+**Unos 8 s mas al dia en el runner** (estimado, no medido alli) y 0,1 s por pasada:
+`formulas_ajuste` tarda 0,48 de lo que `techo_curva` (casi todo, leer las previsiones por
+hora de recogida), `formula_examen` 0,01, la nota por horas 0,01 y el bloque de la salud
+0,007; medido en este PC, alternando los trabajos, con el archivo del 23-12-2026. En el
+runner `techo_curva` tardo 15,7 s el 22-12. Van en la pasada de las 10 UTC, la misma que ya
+lleva `nota` y `techo_curva`.
 
 ---
 

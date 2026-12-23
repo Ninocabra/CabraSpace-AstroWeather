@@ -12,6 +12,21 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 23-12-2026 (2) — El examen compara fórmulas distintas, y recomienda
+
+**Cambio.** `formulacontest.py`: un registro de fórmulas del techo y dos exámenes. El
+reajuste de cada una contra ella misma (la de capas, en el trabajo `formulas_ajuste`; la
+vigente sigue en `techo_curva`, con la misma regla) y, aparte, si conviene PUBLICAR otra
+(`formula_examen`): solo con lo que archivó la sombra, 45 noches como mínimo y 3,25 errores
+estándar. **Recomienda, no cambia nada**: la frase sale en `salud.formulas.examen` y en
+`curve_decisions`. La sombra se puntúa ahora también hora a hora (`night_scores.shadow_json`).
+
+**Medido** (simulación con 51 noches reconstruidas): con dos fórmulas iguales recomendaría
+cambiar en falso el 0,5-9 % de los años; una mejora como la de capas se ve en 72 noches de
+mediana, 323 si es la mitad. Este otoño no la habría recomendado ningún día. Las 53
+decisiones registradas de la curva vigente salen iguales. `docs/aprendizaje_continuo.md`,
+sección 5. Tests: `tests/test_examen_formulas.py`.
+
 ## 23-12-2026 — La fórmula de capas, en la sombra
 
 **Cambio.** Una fórmula nueva para P(techo abierto): nube baja, media y alta de cuatro

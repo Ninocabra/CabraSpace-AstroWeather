@@ -36,6 +36,12 @@ la verdad y a que noche pertenece cada elemento, y devuelve la decision. Desde
 el 26-10-2026 examina tambien la curva del fotometro (`calibration.py`, verdad
 por hora; `cloud_duel`, con su propio K y margen, medidos) y la de WeatherNext,
 y `rank_d1` puntua los modelos de nube a 1 dia; todo al mismo registro.
+
+REAJUSTE NO ES CAMBIO DE FORMULA (23-12-2026). Aqui la aspirante es siempre la MISMA
+formula vuelta a ajustar: por eso en 53 examenes seguidos (27-10 a 22-12) no entro
+ninguna. `refit_duel` hace ese examen con cualquier formula (`RoofCurve` es la vigente;
+las demas, en el registro de `formulacontest.py`). Si conviene PUBLICAR otra formula es
+una pregunta distinta, con otra regla, y la contesta `formulacontest.examine`.
 """
 
 from __future__ import annotations
@@ -44,11 +50,14 @@ import datetime as dt
 import json
 import logging
 from dataclasses import asdict
+from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from . import nighttruth as NT
+from .rooflayers import FORMULA_CURRENT, FORMULAS
 from .site import NERPIO
 from .skill import NightBootstrap, auc, brier
 
@@ -184,12 +193,78 @@ def last_decision(root: Path | None = None, curve: str = "techo") -> dict | None
     return rows[-1] if rows else None
 
 
-# --- la curva del techo -----------------------------------------------------------------
+# --- el reajuste de una formula --------------------------------------------------------
+
+class ExamNight(NamedTuple):
+    night: dt.date
+    material: object            # lo que la formula necesita para rehacer esa noche
+    opened: bool
+
+
+def refit_duel(formula, *, now: dt.datetime | None = None, k: int = K_NIGHTS,
+               margin: float | None = None, challenger=None, write: bool = True) -> dict:
+    """El examen de una formula contra ella misma, reajustada sin las noches del examen.
+    Guarda la ganadora y registra la decision.
+
+    `formula` es una entrada del registro (`formulacontest.CANDIDATES`) ya abierta sobre
+    un archivo; `RoofCurve`, aqui abajo, es el modelo de lo que tiene que saber hacer.
+    `challenger` permite forzar una aspirante (el control en rojo de los tests: una
+    curva estropeada tiene que salir rechazada)."""
+    now = (now or dt.datetime.now(UTC)).replace(microsecond=0)
+    margin = formula.margin if margin is None else margin
+    champion = formula.load()
+    exam = formula.exam_nights(now, k)
+    if challenger is None:
+        try:
+            challenger = formula.fit(exam[0].night if exam else None)
+        except ValueError as error:
+            reason = _no_se_pudo_ajustar(error)
+
+    record = {"site_id": NERPIO.site_id, "date": now.date(), "decided_utc": now,
+              "curve": formula.curve, "k_nights": k, "margin": margin,
+              "nights": json.dumps([str(e.night) for e in exam]),
+              "champion_fitted_at": champion.fitted_at if champion else None,
+              "challenger_fitted_at": challenger.fitted_at if challenger else None,
+              "champion_json": json.dumps(asdict(champion)) if champion else None,
+              "challenger_json": json.dumps(asdict(challenger)) if challenger else None}
+    if challenger is None:
+        record.update({"decision": "se_queda", "reason": reason, "n_nights": len(exam)})
+    else:
+        p0, p1, o, g = [], [], [], []
+        for item in exam:
+            q1 = formula.probability(challenger, item)
+            q0 = formula.probability(champion, item) if champion else 0.0
+            if q1 is None or q0 is None:
+                continue
+            p0.append(q0), p1.append(q1), o.append(1.0 if item.opened else 0.0)
+            g.append(item.night.toordinal())
+        result = compare(p0 if champion else None, p1, o, g, margin=margin,
+                         min_groups=min(MIN_NIGHTS, k))
+        record.update(result)
+        if result["decision"] in ("sustituye", "arranque_en_frio") and write:
+            challenger.save(formula.path)
+    if write:
+        log_decision(record, formula.root)
+    return record
+
+
+# --- la formula vigente: la curva del techo --------------------------------------------
+
+def published_by(entry: dict) -> str:
+    """Que formula dio una noche publicada. `modelo_nubes` empieza por `<formula>:` en
+    todas menos la vigente, que pone el modelo a secas (`rooflayers.LayerNight`)."""
+    name = (entry.get("cloud_model") or "").partition(":")[0]
+    return name if name in FORMULAS else FORMULA_CURRENT
+
 
 def roof_exam_set(scores: dict, pubs: list[dict], last_night: dt.date,
-                  k: int = K_NIGHTS) -> list[tuple[dt.date, dict, bool]]:
+                  k: int = K_NIGHTS, shadow=None) -> list[ExamNight]:
     """Las ultimas `k` noches puntuables hasta `last_night`: con verdad de techo y
-    con la publicacion D0 (16 UTC del dia) y sus horas con nube."""
+    con la publicacion D0 (16 UTC del dia) y sus horas con nube.
+
+    Si esa noche publico OTRA formula, su nube y sus puertas no son las de esta curva:
+    se cogen las que archivo la sombra a la misma hora (`shadow(noche)`), y sin sombra
+    la noche no se examina."""
     out = []
     for night in sorted(scores, reverse=True):
         if night > last_night:
@@ -198,77 +273,77 @@ def roof_exam_set(scores: dict, pubs: list[dict], last_night: dt.date,
         chosen = NT.pick_publication(pubs, night, night)
         if opened is None or chosen is None:
             continue
-        hours = chosen[1].get("hours") or []
+        entry = chosen[1]
+        if published_by(entry) != FORMULA_CURRENT:
+            entry = shadow(night) if shadow else None
+        hours = (entry or {}).get("hours") or []
         if not hours or any(h["cloud"] is None for h in hours):
             continue
-        out.append((night, chosen[1], bool(opened)))
+        out.append(ExamNight(night, entry, bool(opened)))
         if len(out) == k:
             break
     return out[::-1]
 
 
+class RoofCurve:
+    """La formula vigente (`roofcalibration.py`) como la ve el examen. Una formula nueva
+    necesita estos mismos nombres: `curve` (como se llama en `curve_decisions`),
+    `margin`, `path`, `load`, `exam_nights`, `fit` y `probability`."""
+
+    name = FORMULA_CURRENT
+    curve = "techo"
+    margin = MARGIN
+
+    def __init__(self, root: Path | None = None, *, data_repo: Path | None = None,
+                 pairs=None, months=None):
+        from .queries import DATA_ROOT
+        self.root = Path(root or DATA_ROOT)
+        self.path = self.root / "roof_calibration.json"
+        self._data_repo, self._pairs, self._months = data_repo, pairs, months
+        self._frames: dict = {}
+
+    def load(self):
+        from . import roofcalibration as RC
+        return RC.RoofCalibrator.load(self.path)
+
+    def exam_nights(self, now: dt.datetime, k: int) -> list[ExamNight]:
+        from . import formulashadow
+        from .nightscore import all_publications, latest_scores
+        data_repo = self._data_repo
+        if data_repo is None:
+            from .webpublish import repo_path
+            data_repo = repo_path()
+        since, last = now - dt.timedelta(days=3 * k + 21), (now - dt.timedelta(days=1)).date()
+        pubs = all_publications(self.root, data_repo, since)
+        # La sombra solo se lee si hace falta, y una vez.
+        archived = cache(lambda: formulashadow.read(self.root, since.date(), last))
+        exam = roof_exam_set(
+            latest_scores(self.root), pubs, last, k,
+            lambda night: formulashadow.published_entry(archived(), night, self.name))
+        self._frames = NT.night_frames([e.night for e in exam])
+        return exam
+
+    def fit(self, first: dt.date | None):
+        """Con las noches (y los meses) anteriores a `first`. `ValueError` si no se puede."""
+        from . import roofcalibration as RC
+        pairs = self._pairs if self._pairs is not None else RC.hourly_pairs(self.root)
+        months = self._months if self._months is not None else RC.monthly_pairs(self.root)
+        if first is not None:
+            pairs = [p for p in pairs if NT.night_of(p[0]) < first]
+            months = [m for m in months if (m.year, m.month) < (first.year, first.month)]
+        return RC.fit(months, pairs)
+
+    def probability(self, curve, item: ExamNight) -> float | None:
+        return NT.night_open_probability(item.material["hours"], curve.probability,
+                                         self._frames[item.night])
+
+
 def roof_duel(root: Path | None = None, *, now: dt.datetime | None = None,
               k: int = K_NIGHTS, margin: float = MARGIN, data_repo: Path | None = None,
               challenger=None, write: bool = True, pairs=None, months=None) -> dict:
-    """El examen diario de la curva del techo. Guarda la ganadora y registra la
-    decision. `challenger` permite forzar una aspirante (el control en rojo de
-    los tests: una curva estropeada tiene que salir rechazada)."""
-    from . import roofcalibration as RC
-    from .nightscore import all_publications, latest_scores
-    from .queries import DATA_ROOT
-    root = Path(root or DATA_ROOT)
-    now = (now or dt.datetime.now(UTC)).replace(microsecond=0)
-    if data_repo is None:
-        from .webpublish import repo_path
-        data_repo = repo_path()
-    model_path = root / "roof_calibration.json"
-    champion = RC.RoofCalibrator.load(model_path)
-    scores = latest_scores(root)
-    pubs = all_publications(root, data_repo, now - dt.timedelta(days=3 * k + 21))
-    last_night = (now - dt.timedelta(days=1)).date()
-    exam = roof_exam_set(scores, pubs, last_night, k)
-
-    if challenger is None:
-        pairs = pairs if pairs is not None else RC.hourly_pairs(root)
-        months = months if months is not None else RC.monthly_pairs(root)
-        if exam:
-            first = exam[0][0]
-            pairs = [p for p in pairs if NT.night_of(p[0]) < first]
-            months = [m for m in months if (m.year, m.month) < (first.year, first.month)]
-        try:
-            challenger = RC.fit(months, pairs)
-        except ValueError as error:
-            challenger = None
-            reason = _no_se_pudo_ajustar(error)
-
-    record = {"site_id": NERPIO.site_id, "date": now.date(), "decided_utc": now,
-              "curve": "techo", "k_nights": k, "margin": margin,
-              "nights": json.dumps([str(n) for n, _, _ in exam]),
-              "champion_fitted_at": champion.fitted_at if champion else None,
-              "challenger_fitted_at": challenger.fitted_at if challenger else None,
-              "champion_json": json.dumps(asdict(champion)) if champion else None,
-              "challenger_json": json.dumps(asdict(challenger)) if challenger else None}
-    if challenger is None:
-        record.update({"decision": "se_queda", "reason": reason, "n_nights": len(exam)})
-    else:
-        frames = NT.night_frames([n for n, _, _ in exam])
-        p0, p1, o, g = [], [], [], []
-        for night, entry, opened in exam:
-            q1 = NT.night_open_probability(entry["hours"], challenger.probability, frames[night])
-            q0 = (NT.night_open_probability(entry["hours"], champion.probability, frames[night])
-                  if champion else 0.0)
-            if q1 is None or q0 is None:
-                continue
-            p0.append(q0), p1.append(q1), o.append(1.0 if opened else 0.0)
-            g.append(night.toordinal())
-        result = compare(p0 if champion else None, p1, o, g, margin=margin,
-                         min_groups=min(MIN_NIGHTS, k))
-        record.update(result)
-        if result["decision"] in ("sustituye", "arranque_en_frio") and write:
-            challenger.save(model_path)
-    if write:
-        log_decision(record, root)
-    return record
+    """El examen diario de la curva del techo, la formula vigente."""
+    return refit_duel(RoofCurve(root, data_repo=data_repo, pairs=pairs, months=months),
+                      now=now, k=k, margin=margin, challenger=challenger, write=write)
 
 
 # --- la curva del fotometro (y la de WeatherNext) ------------------------------------
