@@ -15,7 +15,8 @@ tiene que perder contra lo publicado; puntuado contra el mismo techo barajado no
 distinguir nada (AUC en torno a 0,5): si lo hiciera, el ajuste estaria viendo su propia
 noche.
 
-Solo lee. Las cifras de docs/formula_capas_2026-12.md salen de aqui.
+Solo lee. De aqui salen las cifras de docs/formula_capas_2026-12.md, salvo las cinco que
+su seccion 7 dice que se midieron aparte.
 """
 
 from __future__ import annotations

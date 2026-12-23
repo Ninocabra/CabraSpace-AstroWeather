@@ -126,4 +126,8 @@ ser las de capas. Las de la vigente siguen en `formula_shadow`.
 python tools\formula_capas.py --root "C:\Users\ninoc\Documents\PixInsight\CabraSpace\AstroWeather-Archive"
 ```
 
-Solo lee.
+Solo lee. Da todo lo contado contra lo publicado, el control, las puertas y lo que cuesta
+perder un modelo. **No da** cinco cosas que se midieron aparte, con guiones que no se han
+guardado: un ajuste por antelación frente a uno solo, la racha prevista por tramos, el acierto
+con poca nube y mucho viento, el
+porcentaje de recogidas rotas que se detectan y el coste.
