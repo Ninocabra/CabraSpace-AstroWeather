@@ -26,6 +26,8 @@ from .schema import SCHEMAS, CLAVES_OBLIGATORIAS, RANGOS
 # leian en hora de Madrid). `tools/rehacer_sensores.py` reconoce por esta version lo
 # que ya esta bien; bajarla haria que volviera a corregir lo corregido.
 PIPELINE_VERSION = "0.3.0"
+# La primera version que lee bien esos dos sensores.
+SENSORS_FIXED = (0, 3, 0)
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
 

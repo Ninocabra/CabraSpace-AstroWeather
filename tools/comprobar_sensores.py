@@ -12,7 +12,9 @@ de lectura saldria correcto en los dos lados. Por eso las cuentas van por otra v
   la primera.
 
 Sale con codigo 1 si encuentra un nublado perdido o invertido, una lectura de la allsky
-en otra hora, o una fila posterior a su recogida. Solo lee.
+en otra hora, una fila posterior a su recogida, o una recogida SIN crudo cuya ultima
+lectura no es de los diez minutos anteriores: ahi no hay con que comparar, pero en las
+526 que si lo tienen nunca paso de 47 s. Solo lee.
 """
 
 from __future__ import annotations
@@ -34,6 +36,11 @@ WATCHER = re.compile(r"<tr><td>(\d+)<td>(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)"
                      r"<td>[^<]*<td>[^<]*<td>[^<]*</tr>")
 # El reloj del servidor puede ir unos segundos por delante de la recogida.
 AHEAD_S = 300
+# Lo que puede tardar en leerse la ultima lectura de la allsky, sin crudo que la avale.
+LAST_READING_S = 600
+# `cloud.html` mezcla aparatos vivos y parados. Una lectura mas vieja que esto cuando se
+# descargo la pagina es de uno parado, y la franja de estado ya no habla de ella.
+FRESH_S = 900
 
 
 def raw_files(archive: Path, source: str):
@@ -59,31 +66,36 @@ def connection(archive: Path):
 
 
 def check_cloudwatcher(con, archive: Path) -> dict:
-    said: dict[tuple, tuple] = {}
+    # La ultima recogida GUARDADA de cada lectura es la que manda. Si no tiene crudo, o en
+    # el ya estaba caducada, no hay con que comparar.
+    last = {(i, t): when for i, t, when in con.execute("""
+        SELECT instrument_id, t_utc, max(retrieved_at) FROM m
+        WHERE instrument_type = 'CloudWatcher' GROUP BY 1, 2""").fetchall()}
+    said: dict[tuple, str] = {}
     for when, body in raw_files(archive, "astrocamp_cloudhtml"):
         page = body.decode("utf-8", "replace")
         verdicts = dict(SKY.findall(page))
         for sensor, stamp in WATCHER.findall(page):
             t = dt.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
-            if sensor in verdicts:
-                key = ("cloudwatcher" + sensor, t)
-                if key not in said or when > said[key][0]:
-                    said[key] = (when, verdicts[sensor])
+            key = ("cloudwatcher" + sensor, t)
+            fresh = (when - t).total_seconds() <= FRESH_S
+            if sensor in verdicts and fresh and last.get(key) == when:
+                said[key] = verdicts[sensor]
     # Una fila por lectura, la que ven los lectores: version mas nueva, recogida mas nueva.
-    stored = {(i, t): (flag, when) for i, t, flag, when in con.execute("""
-        SELECT instrument_id, t_utc, clear_flag, retrieved_at FROM m
+    stored = {(i, t): flag for i, t, flag in con.execute("""
+        SELECT instrument_id, t_utc, clear_flag FROM m
         WHERE instrument_type = 'CloudWatcher'
         QUALIFY row_number() OVER (PARTITION BY instrument_id, t_utc
                                    ORDER BY pipeline_version DESC, retrieved_at DESC) = 1
     """).fetchall()}
     out = collections.Counter(lecturas_guardadas=len(stored))
     months: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
-    for (sensor, t), (flag, _) in stored.items():
+    for (sensor, t), flag in stored.items():
         months[f"{t:%Y-%m}"][{True: "despejado", False: "nublado", None: "nulo"}[flag]] += 1
         if (sensor, t) not in said:
             out["sin veredicto propio en el crudo"] += 1
             continue
-        verdict = said[(sensor, t)][1]
+        verdict = said[(sensor, t)]
         out["comparadas"] += 1
         out[f"crudo {verdict}"] += 1
         if verdict == "Cloudy" and flag is None:
@@ -108,12 +120,12 @@ def check_allsky(con, archive: Path) -> dict:
         lag[when] = min(age, lag.get(when, math.inf))
         if age < -AHEAD_S:
             out["POSTERIOR A SU RECOGIDA"] += 1
-    raws = 0
+    backed = set()
     for when, body in raw_files(archive, "astrocamp_allsky"):
         if when not in stored:
             out["capturas sin filas guardadas"] += 1
             continue
-        raws += 1
+        backed.add(when)
         data = json.loads(body)["chart_data"]
         stars = {p["x"]: p["y"] for p in data.get("stars") or []}
         rows = stored[when]
@@ -137,13 +149,13 @@ def check_allsky(con, archive: Path) -> dict:
                 out["en su sitio"] += 1
         if expected != len(rows):
             out["CAPTURA CON OTRO NUMERO DE FILAS"] += 1
-    out["capturas con crudo"], out["recogidas guardadas"] = raws, len(stored)
+    out["capturas con crudo"], out["recogidas guardadas"] = len(backed), len(stored)
+    out["RECOGIDA SIN CRUDO Y A DESTIEMPO"] = sum(
+        1 for when, age in lag.items() if when not in backed and abs(age) > LAST_READING_S)
     ages = sorted(lag.values())
-    # Vale tambien para las recogidas sin crudo: la ultima lectura es de hace segundos.
     return {"cuentas": dict(out),
             "ultima_lectura_antes_de_la_recogida_s": {
-                "min": ages[0], "mediana": ages[len(ages) // 2], "max": ages[-1],
-                "recogidas a mas de 10 min": sum(1 for a in ages if abs(a) > 600)}
+                "min": ages[0], "mediana": ages[len(ages) // 2], "max": ages[-1]}
             if ages else {}}
 
 

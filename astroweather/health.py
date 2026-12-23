@@ -100,6 +100,9 @@ SENSOR_DAYS = 7
 # aqui cae en noche astronomica y se come verdad, asi que `noches_con_corte` y
 # `noches_con_corte_temprano` valen lo mismo; se dejan las dos claves porque el
 # formato publicado es estable.
+#
+# Las filas guardadas con la hora corrida (`nighttruth.ALLSKY_DATED`) no se miran: su
+# "corte" es el amanecer y daria un aviso falso. Se dice cuantas noches quedan fuera.
 ALLSKY_NIGHTS = 7
 ALLSKY_CUT_WARN = 3
 ALLSKY_CUT_FRACTION = 0.05
@@ -261,18 +264,21 @@ def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
     nights = [now.date() - dt.timedelta(days=i) for i in range(ALLSKY_NIGHTS, 0, -1)]
     frames = NT.night_frames(nights)
     by_hour: dict[dt.datetime, float] = {}
+    undated: set[dt.datetime] = set()
     if globs:
         files = "[" + ", ".join(f"'{g}'" for g in globs) + "]"
         con = duckdb.connect()
         con.execute("SET TimeZone = 'UTC'")
         rows = con.execute(f"""
-            SELECT date_trunc('hour', t_utc), median(star_count), count(*)
-            FROM (SELECT DISTINCT t_utc, star_count FROM read_parquet({files}, union_by_name=true)
+            SELECT date_trunc('hour', t_utc), dated, median(star_count), count(*)
+            FROM (SELECT DISTINCT t_utc, star_count, {NT.ALLSKY_DATED} AS dated
+                  FROM read_parquet({files}, union_by_name=true)
                   WHERE instrument_type = 'ALLSKY' AND star_count IS NOT NULL AND t_utc >= ?)
-            GROUP BY 1
+            GROUP BY 1, 2
         """, [frames[nights[0]]["sunset"]]).fetchall()
-        by_hour = {NT.hour_key(h): float(m) for h, m, n in rows if n >= 20}
-    cuts, looked = [], 0
+        by_hour = {NT.hour_key(h): float(m) for h, dated, m, n in rows if dated and n >= 20}
+        undated = {NT.hour_key(h) for h, dated, _, _ in rows if not dated}
+    cuts, looked, skipped = [], 0, 0
     for n in nights:
         f = frames[n]
         if not f["dusk"] or not f["dawn"]:
@@ -281,6 +287,7 @@ def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
                  if f["dusk"] <= NT.aware(h) + dt.timedelta(minutes=30) <= f["dawn"]]
         seen = [(h, by_hour[h]) for h in hours if h in by_hour]
         if len(seen) < 4:
+            skipped += any(h in undated for h in hours)
             continue
         looked += 1
         # La hora desde la que todo cae por debajo del 5 % de lo de antes, hasta
@@ -305,6 +312,9 @@ def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
                                         else "lo normal si entro nube"))
     else:
         motivo = "sin cortes de madrugada"
+    if skipped:
+        motivo = (f"{motivo}; " if looked else "") + (
+            f"{skipped} noches sin mirar: su allsky sigue guardada con la hora corrida")
     return {"nivel": level, "noches_miradas": looked, "noches_con_corte": len(cuts),
             "noches_con_corte_temprano": len(cuts), "hora_corte_local": hour,
             "motivo": motivo}

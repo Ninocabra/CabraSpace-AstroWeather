@@ -11,7 +11,17 @@ QUE CORRIGE (23-12-2026)
   la serie quedaba 2 h antes de su hora en verano y 1 h en invierno, y parte de lo
   recogido tras la medianoche local, un dia en el futuro (`fetch_allsky._timestamps`).
 * **Las notas de cada noche** que se calcularon con esa verdad (`night_scores`): solo
-  sus columnas de sensores y el voto. Lo publicado y el techo no se tocan.
+  las columnas del CloudWatcher, la allsky y el consenso, y el voto. El fotometro, lo
+  publicado y el techo no se tocan.
+
+EL FOTOMETRO ES EL CONTROL. El consenso se vota hora a hora y las horas del fotometro no
+se guardan: hay que recalcularlas, con el suelo del cielo de ESE archivo
+(`sky_floor.json`). Como estos dos fallos no lo tocan, lo recalculado tiene que dar lo
+que ya decia cada nota. Si con las mismas horas sale otra fraccion, lo que esta mal es el
+entorno, y la herramienta se niega ANTES de escribir nada. Si lo que cambia son las
+horas, llegaron lecturas despues de puntuar: esa noche se deja como esta y se cuenta.
+(La primera version copiaba el fotometro recalculado y, sin `data/sky_floor.json`, movio
+44 noches de 116 en una copia.)
 
 COMO, Y POR QUE ASI. El archivo es de solo anadir y sus lectores se quedan con una fila
 por (instrumento, hora): la de version mas nueva (`queries.connect`).
@@ -60,13 +70,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from astroweather import nightscore as NS                                   # noqa: E402
 from astroweather import nighttruth as NT                                   # noqa: E402
-from astroweather.archive import PIPELINE_VERSION, write_canonical          # noqa: E402
+from astroweather import skybackground                                      # noqa: E402
+from astroweather.archive import (PIPELINE_VERSION, SENSORS_FIXED,           # noqa: E402
+                                  write_canonical)
+from astroweather.calibration import observed_clear_hours                    # noqa: E402
 from astroweather.site import NERPIO                                        # noqa: E402
 from astroweather.workers import fetch_allsky, scrape_astrocamp             # noqa: E402
 
 UTC = dt.timezone.utc
-# La primera version que lee bien los dos sensores.
-FIXED = (0, 3, 0)
+FIXED = SENSORS_FIXED
 MADRID = ZoneInfo("Europe/Madrid")
 TAG = "clearflag"
 NOTE = "clear_flag_releido_del_crudo"
@@ -172,19 +184,24 @@ def plan_allsky(root: Path) -> tuple[list[tuple[Path, list]], collections.Counte
         table = pq.ParquetFile(path).read()
         times = [t.astimezone(UTC) for t in table["t_utc"].to_pylist()]
         labels = recover_labels(times, when)
-        if when in raw:
-            fresh = fetch_allsky.to_rows(json.loads(raw[when]), when)
-            new = [r["t_utc"] for r in fresh]
-            if not _same_readings(table, fresh) or labels != [f"{t:%H:%M:%S}" for t in new]:
-                count["ficheros que no casan con su crudo, sin tocar"] += 1
-                count["filas que no casan con su crudo, sin tocar"] += table.num_rows
-                continue
-            source = "crudo"
-        elif labels is not None:
-            new, source = fetch_allsky._timestamps(labels, when), "la propia fila (sin crudo)"
-        else:
-            count["ficheros sin crudo ni demostracion, sin tocar"] += 1
-            count["filas sin crudo ni demostracion, sin tocar"] += table.num_rows
+        why = None
+        try:
+            if when in raw:
+                fresh = fetch_allsky.to_rows(json.loads(raw[when]), when)
+                new, source = [r["t_utc"] for r in fresh], "crudo"
+                if not _same_readings(table, fresh) or labels != [f"{t:%H:%M:%S}" for t in new]:
+                    why = "que no casan con su crudo"
+            elif labels is not None:
+                new, source = fetch_allsky._timestamps(labels, when), "la propia fila (sin crudo)"
+            else:
+                why = "sin crudo ni demostracion"
+        except ValueError:
+            # `_timestamps` no fecha etiquetas que no cuadran con su recogida (y un JSON roto
+            # acaba igual). En vivo esa pasada se pierde; aqui es UNA y no para a las demas.
+            why = "que el lector rechaza"
+        if why:
+            count[f"ficheros {why}, sin tocar"] += 1
+            count[f"filas {why}, sin tocar"] += table.num_rows
             continue
         plan.append((path, new))
         count[f"ficheros a corregir desde {source}"] += 1
@@ -275,13 +292,52 @@ def apply_cloudwatcher(root: Path, rows: list[dict]) -> list[Path]:
 
 # --- las notas de cada noche ----------------------------------------------------------
 
-SENSOR_KEYS = tuple(f"{sensor}_{field}" for sensor in ("phot", "cw", "sky", "consensus")
+# Sin `phot_*`: estos dos fallos no tocan el fotometro, y su nota no se mueve.
+SENSOR_KEYS = tuple(f"{sensor}_{field}" for sensor in ("cw", "sky", "consensus")
                     for field in ("hours", "clear_frac"))
 
 
-def plan_scores(root: Path, now: dt.datetime) -> tuple[list[dict], collections.Counter]:
-    """La fila vigente de cada noche con los sensores recalculados. El resto se copia: lo
-    publicado, el techo y sus aciertos no dependen de estos dos fallos.
+def check_photometer(root: Path) -> list[dt.date]:
+    """Las noches cuyo fotometro tiene hoy otras horas que en su nota (llegaron lecturas
+    despues): no se rehacen. Aborta si falta el suelo del cielo de `root` o si, con las
+    mismas horas, el fotometro recalculado no da la fraccion guardada."""
+    stored = NS.latest_scores(root)
+    if not stored:
+        return []
+    path = Path(root) / skybackground.FLOOR_FICHERO
+    if skybackground._plausible(skybackground._suelo_fichero(root).get("suelo")) is None:
+        raise SystemExit(f"{path}: falta o no se puede leer. Sin el suelo del cielo de ese "
+                         f"archivo no se rehacen las notas; no se ha escrito nada. Con "
+                         f"--sin-notas se corrigen solo los sensores.")
+    by_night: dict[dt.date, list[bool]] = collections.defaultdict(list)
+    for hour, clear in observed_clear_hours(since=min(stored).isoformat(), root=root).items():
+        by_night[NT.night_of(hour)].append(clear)
+    late, wrong = [], []
+    for night, row in sorted(stored.items()):
+        seen, old = by_night.get(night, []), row["phot_clear_frac"]
+        new = sum(seen) / len(seen) if seen else None
+        if len(seen) != (row["phot_hours"] or 0):
+            late.append(night)
+        elif (new is None) != (old is None) or (new is not None and abs(new - old) > 1e-3):
+            wrong.append(f"{night} (guardado {_r(old)}, ahora {_r(new)})")
+    if wrong:
+        raise SystemExit(f"El fotometro no reproduce la nota de {len(wrong)} noches de "
+                         f"{len(stored)} con las mismas horas: " + ", ".join(wrong[:5])
+                         + (", ..." if len(wrong) > 5 else "")
+                         + f". Esta correccion no lo toca, asi que falla el entorno (¿es {path} "
+                         f"el suelo con el que se puntuo?). No se ha escrito nada.")
+    return late
+
+
+def _r(value: float | None) -> str:
+    return "nada" if value is None else f"{value:.3f}"
+
+
+def plan_scores(root: Path, now: dt.datetime,
+                skip: list[dt.date] = ()) -> tuple[list[dict], collections.Counter]:
+    """La fila vigente de cada noche con los sensores recalculados, salvo las de `skip`
+    (`check_photometer`). El resto se copia: el fotometro, lo publicado, el techo y sus
+    aciertos no dependen de estos dos fallos.
 
     No pasa por `nightscore.merge`: su regla "un sensor no pierde horas" conservaria las
     horas de la allsky que no existieron. Y no usa `nightscore.backfill`: reharia tambien
@@ -290,7 +346,10 @@ def plan_scores(root: Path, now: dt.datetime) -> tuple[list[dict], collections.C
     count: collections.Counter = collections.Counter()
     if not stored:
         return [], count
-    fresh = NS.score(list(stored), root=root, pubs=[], snapshots=[], now=now, origin=ORIGIN)
+    if skip:
+        count["noches con lecturas del fotometro posteriores a su nota, sin tocar"] = len(skip)
+    fresh = NS.score([n for n in stored if n not in set(skip)], root=root, pubs=[],
+                     snapshots=[], now=now, origin=ORIGIN)
     out = []
     for row in fresh:
         # `read_rows` trae ademas las columnas de la carpeta (site=, year=, month=).
@@ -322,6 +381,7 @@ def run(root: Path, *, apply: bool, scores: bool = True,
     root = Path(root)
     if not (root / "measurements").is_dir():
         raise SystemExit(f"{root}: ahi no hay measurements/")
+    skip = check_photometer(root) if scores else []        # lo primero: puede negarse
     files, sky = plan_allsky(root)
     rows, watcher = plan_cloudwatcher(root)
     out = {"allsky": dict(sky), "cloudwatcher": dict(watcher), "notas": {},
@@ -330,7 +390,7 @@ def run(root: Path, *, apply: bool, scores: bool = True,
         out["reescritos"] = apply_allsky(files)
         out["nuevos"] = apply_cloudwatcher(root, rows)
     if scores and (apply or not (files or rows)):
-        nights, count = plan_scores(root, now)
+        nights, count = plan_scores(root, now, skip)
         out["notas"] = dict(count)
         if apply:
             out["nuevos"] += apply_scores(root, nights)

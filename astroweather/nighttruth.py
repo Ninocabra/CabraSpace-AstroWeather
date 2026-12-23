@@ -35,6 +35,8 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
+from .archive import SENSORS_FIXED
+
 
 UTC = dt.timezone.utc
 
@@ -58,6 +60,15 @@ OPEN_HOURS_MIN = 2.0          # "abrio" = al menos la ventana de dos horas del v
 # da despejadas tiene 699 estrellas de mediana, ninguna por debajo de 100. La acota
 # la noche cerrada (Sol < -18), como al CloudWatcher.
 ALLSKY_CLEAR_STARS = 100
+# Una fila anterior a la 0.3.0 tiene la hora corrida (arriba) y no vota: ni mientras el
+# archivo espera a `tools/rehacer_sensores.py`, ni si un PC con el `data/` viejo la vuelve
+# a subir, ni si es de las que la herramienta no pudo demostrar y dejo como estaban.
+# (En un solo numero a proposito: DuckDB compara las listas de enteros sacadas de un texto
+# como texto, y 0.10.0 saldria anterior a 0.3.0.)
+ALLSKY_DATED = "coalesce({} >= {}, false)".format(
+    " + ".join(f"{w} * TRY_CAST(split_part(pipeline_version, '.', {i}) AS INT)"
+               for i, w in ((1, 1_000_000), (2, 1_000), (3, 1))),
+    sum(n * w for n, w in zip(SENSORS_FIXED, (1_000_000, 1_000, 1))))
 OPEN_HOURS_FILE = "open_hours_nerpio.json"
 
 
@@ -128,10 +139,11 @@ def cloudwatcher_hours(con, since: dt.datetime) -> dict[dt.datetime, tuple[float
 
 
 def allsky_hours(con, since: dt.datetime) -> dict[dt.datetime, float]:
-    rows = con.execute("""
+    rows = con.execute(f"""
         SELECT date_trunc('hour', t_utc), median(star_count), count(*)
         FROM measurements
         WHERE instrument_type = 'ALLSKY' AND star_count IS NOT NULL AND t_utc >= ?
+          AND {ALLSKY_DATED}
         GROUP BY 1
     """, [since]).fetchall()
     return {hour_key(h): float(m) for h, m, n in rows if n >= 20}

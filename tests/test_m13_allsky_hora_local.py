@@ -44,9 +44,10 @@ def test_el_salto_del_25_de_octubre_era_nuestro_cambio_de_hora():
     assert ends[1] - ends[0] == dt.timedelta(days=1, minutes=5)
 
 
-def _write_allsky(root, nights, cut_utc: dt.time | None, dead: set | None = None):
+def _write_allsky(root, nights, cut_utc: dt.time | None, dead: set | None = None,
+                  version=lambda night: "0.3.0"):
     """600 estrellas cada 2 min de 17 a 07 UTC; 0 desde `cut_utc` en las noches `dead`."""
-    rows_t, rows_s = [], []
+    rows_t, rows_s, rows_v = [], [], []
     for n in nights:
         start = dt.datetime(n.year, n.month, n.day, 17, tzinfo=UTC)
         for i in range(0, 14 * 60, 2):
@@ -54,11 +55,15 @@ def _write_allsky(root, nights, cut_utc: dt.time | None, dead: set | None = None
             off = cut_utc is not None and t.hour < 12 and t.time() >= cut_utc
             rows_t.append(t)
             rows_s.append(0 if off and (dead is None or n in dead) else 600)
+            rows_v.append(version(n))
     d = root / "measurements" / "site=nerpio" / "year=2026" / "month=11"
     d.mkdir(parents=True)
     table = pa.table({"t_utc": pa.array(rows_t, pa.timestamp("us", tz="UTC")),
                       "instrument_type": ["ALLSKY"] * len(rows_t),
-                      "star_count": pa.array(rows_s, pa.int64())})
+                      "instrument_id": ["indi-allsky-cam1"] * len(rows_t),
+                      "retrieved_at": pa.array(rows_t, pa.timestamp("us", tz="UTC")),
+                      "star_count": pa.array(rows_s, pa.int64()),
+                      "pipeline_version": rows_v})
     pq.write_table(table, d / "allsky.parquet")
 
 
@@ -87,3 +92,32 @@ def test_dos_noches_que_acaban_en_nube_no_avisan(tmp_path):
     _write_allsky(tmp_path, NIGHTS, dt.time(1, 0), dead=set(NIGHTS[2:4]))
     block = health.allsky_cut_block(tmp_path, NOW)
     assert (block["nivel"], block["noches_con_corte"]) == ("ok", 2)
+
+
+def test_las_noches_con_la_hora_corrida_no_dan_un_aviso_falso(tmp_path):
+    """Entre desplegar el motor y corregir el archivo, el amanecer mal fechado parecia un
+    corte en noche cerrada: 4 de 7 noches el 09-12 en el archivo de verdad."""
+    _write_allsky(tmp_path, NIGHTS, dt.time(4, 0), version=lambda n: "0.2.0")
+    block = health.allsky_cut_block(tmp_path, NOW)
+    assert (block["nivel"], block["noches_miradas"], block["noches_con_corte"]) == ("ok", 0, 0)
+    assert block["motivo"] == "7 noches sin mirar: su allsky sigue guardada con la hora corrida"
+
+
+def test_a_medio_corregir_solo_se_miran_las_buenas(tmp_path):
+    good = set(NIGHTS[3:])
+    _write_allsky(tmp_path, NIGHTS, dt.time(1, 0),
+                  version=lambda n: "0.10.0" if n in good else "0.2.0")
+    block = health.allsky_cut_block(tmp_path, NOW)
+    assert (block["nivel"], block["noches_miradas"], block["noches_con_corte"]) == ("aviso", 4, 4)
+    assert "3 noches sin mirar" in block["motivo"]
+
+
+def test_una_fila_con_la_hora_corrida_no_vota(tmp_path):
+    import duckdb
+    since = dt.datetime(2026, 11, 1, tzinfo=UTC)
+    _write_allsky(tmp_path, NIGHTS, None, version=lambda n: "0.2.0" if n == NIGHTS[0] else "0.3.0")
+    con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
+    con.execute(f"CREATE VIEW measurements AS FROM read_parquet('{tmp_path.as_posix()}/**/*.parquet')")
+    nights = {NT.night_of(h) for h in NT.allsky_hours(con, since)}
+    assert nights == set(NIGHTS[1:])

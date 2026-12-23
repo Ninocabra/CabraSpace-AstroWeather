@@ -47,16 +47,30 @@ con el motor, lo comprueba. Medido sobre una COPIA del archivo del 23-12:
 | allsky, horas de noche cerrada (nubladas) | 808 (215) | 1.002 (285) |
 | kappa contra el techo: CloudWatcher | 0,875 | 0,918 |
 | kappa contra el techo: allsky | 0,532 | 0,575 |
-| kappa contra el techo: consenso | 0,712 | 0,767 |
-| voto de la noche igual a "el techo abrio" | 88 de 97 | 93 de 100 |
+| kappa contra el techo: consenso | 0,674 | 0,741 |
+| voto de la noche igual a "el techo abrio" | 88 de 97 | 91 de 100 |
 
-Cambian de voto 12 noches de 116. No cambian ni lo publicado, ni sus aciertos (se
-miden contra el techo), ni las curvas (se ajustan con el fotometro y el techo).
+Se rehace la nota de 110 noches de 116 y 10 cambian de voto. No cambian ni el fotometro
+(0 noches), ni lo publicado, ni sus aciertos (se miden contra el techo), ni las curvas
+(se ajustan con el fotometro y el techo).
+
+**El suelo del cielo viaja con su archivo.** `observed_clear_hours(root=...)` leia las
+medidas de `root` y el suelo, siempre, de `data/sky_floor.json`; sin ese fichero caia
+callada a la constante 21,71 (el archivo mide 22,06). En una copia del repo sin `data/`,
+la primera version de la herramienta movio asi el fotometro de 44 noches. Ahora el suelo
+sale de `root`, la constante se avisa en el log, y `rehacer_sensores.py` usa el fotometro
+de control: si falta el suelo o lo recalculado no da lo que dice cada nota, se niega
+antes de escribir. En produccion los dos sitios son el mismo y nada cambia.
+
+**Mientras el archivo no este corregido**, las filas de la allsky anteriores a la 0.3.0 no
+cuentan (`nighttruth.ALLSKY_DATED`): ni en la verdad de la noche ni en
+`salud.allsky_corte`, que si no daria un aviso falso (4 de 7 noches el 09-12) y dice
+cuantas noches deja sin mirar.
 
 **Que cifras viejas quedan tocadas.** Las que usan la allsky o el consenso en
 `docs/verificacion_2026-10-26.md` y `docs/m16_curva_fotometro.md`. En el periodo del
-primero (28-08 a 25-10) entran 99 horas de consenso, salen 52 y 4 cambian de signo,
-sobre 343. No se han recalculado: `hindcast` ya no corre con el archivo de hoy ("hay
+primero (28-08 a 25-10) entran 94 horas de consenso, salen 52 y 5 cambian de signo,
+sobre 356. No se han recalculado: `hindcast` ya no corre con el archivo de hoy ("hay
 varias curvas de WeatherNext").
 
 **Sin tocar, por dudoso.** La franja de AstroCamp puede quedarse en "Cloudy" con el

@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import importlib.util
+import json
 import math
 import shutil
 from pathlib import Path
@@ -19,7 +20,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import pytest
 
-from astroweather import archivepush, health
+from astroweather import archivepush, health, skybackground
 from astroweather import nightscore as NS
 from astroweather import nighttruth as NT
 from astroweather.archive import PIPELINE_VERSION, store_raw, write_canonical
@@ -110,7 +111,16 @@ def archive(tmp_path):
     for source in ("astrocamp_allsky", "astrocamp_cloudhtml"):
         place = Path("raw") / "site=nerpio" / f"source={source}"
         archivepush.bundle_days(loose / place, root / place, today="20270101")
+    _floor(root, FLOOR)
     return root
+
+
+# Lejos de la constante de respaldo (21,71): confundirlos se come toda la tolerancia.
+FLOOR = 22.4
+
+
+def _floor(root, value):
+    (Path(root) / "sky_floor.json").write_text(json.dumps({"suelo": value}), encoding="utf-8")
 
 
 def _tree(root):
@@ -335,6 +345,95 @@ def test_a_reading_that_is_not_in_its_raw_is_left_alone(archive):
     assert _flags(archive)[-1] is None
 
 
+def test_one_impossible_capture_does_not_stop_the_rest(archive):
+    """H5: una captura cuya ultima etiqueta no cuadra con su recogida la rechaza el lector
+    con una excepcion. Se cuenta y se deja; las demas se corrigen. Con crudo y sin el."""
+    loose = archive.parent / "suelto5"
+    odd = [dt.datetime(2026, 12, 7, 12, 1, 7, tzinfo=UTC), dt.datetime(2026, 12, 8, 12, 1, 7, tzinfo=UTC)]
+    for when in odd:
+        payload = _payload(when + dt.timedelta(minutes=6))
+        store_raw(payload, source="astrocamp_allsky", site_id="nerpio", retrieved_at=when, root=loose)
+        _legacy_sky(archive, when, payload)
+    place = Path("raw") / "site=nerpio" / "source=astrocamp_allsky"
+    archivepush.bundle_days(loose / place, archive / place, today="20270101")
+    _without_raw(archive, "astrocamp_allsky", "20261208")
+    out = R.run(archive, apply=True)
+    assert out["allsky"]["ficheros que el lector rechaza, sin tocar"] == 2
+    assert out["allsky"]["ficheros a corregir desde crudo"] == len(SKY)
+    # Lo que se deja con la hora corrida no cuenta como verdad.
+    hours = NT.allsky_hours(connect(archive), dt.datetime(2026, 12, 6, 12, tzinfo=UTC))
+    assert hours == {}
+
+
+# --- el comprobador ------------------------------------------------------------------------------
+
+def test_the_checker_sees_a_shifted_capture_that_has_no_raw(archive, capsys):
+    """H2: sin crudo y corrida una hora HACIA ATRAS no es futura ni se puede comparar."""
+    R.run(archive, apply=True)
+    assert CHECK.main(["--archivo", str(archive)]) == 0
+    when = dt.datetime(2026, 12, 7, 12, 1, 7, tzinfo=UTC)
+    _legacy_sky(archive, when, _payload(when))
+    capsys.readouterr()
+    assert CHECK.main(["--archivo", str(archive)]) == 1
+    assert "RECOGIDA SIN CRUDO Y A DESTIEMPO = 1" in capsys.readouterr().out
+
+
+def test_the_checker_ignores_the_strip_of_a_frozen_watcher(archive):
+    """H3: el aparato se para y la franja cambia horas despues: ya no habla de esa lectura."""
+    R.run(archive, apply=True)
+    reading = WATCHER_DAY - dt.timedelta(seconds=40)                     # guardada nublada
+    loose = archive.parent / "suelto6"
+    store_raw(_page(WATCHER_DAY + dt.timedelta(hours=2), "Clear", None, reading),
+              source="astrocamp_cloudhtml", site_id="nerpio",
+              retrieved_at=WATCHER_DAY + dt.timedelta(hours=2), suffix="html", root=loose)
+    place = Path("raw") / "site=nerpio" / "source=astrocamp_cloudhtml"
+    for path in (loose / place).rglob("*.gz"):
+        _bundle(archive / place / "year=2026" / "month=12" / "20261206.tar.xz", path)
+    assert CHECK.main(["--archivo", str(archive)]) == 0
+
+
+def test_the_checker_asks_nothing_of_a_reading_saved_already_stale(archive):
+    """H3: el motor guarda nulo lo que ya estaba caducado al recogerlo, y hace bien."""
+    R.run(archive, apply=True)
+    when = WATCHER_DAY + dt.timedelta(hours=3)
+    reading = when - dt.timedelta(minutes=40)
+    loose = archive.parent / "suelto8"
+    store_raw(_page(when, "Cloudy", None, reading), source="astrocamp_cloudhtml", site_id="nerpio",
+              retrieved_at=when, suffix="html", root=loose)
+    _legacy_watcher(archive, when, reading, None)
+    place = Path("raw") / "site=nerpio" / "source=astrocamp_cloudhtml"
+    for path in (loose / place).rglob("*.gz"):
+        _bundle(archive / place / "year=2026" / "month=12" / "20261206.tar.xz", path)
+    assert CHECK.main(["--archivo", str(archive)]) == 0
+
+
+def test_the_checker_still_judges_by_the_last_fresh_scrape(archive):
+    R.run(archive, apply=True)
+    reading = WATCHER_DAY - dt.timedelta(seconds=40)
+    when = WATCHER_DAY + dt.timedelta(minutes=5)
+    loose = archive.parent / "suelto7"
+    store_raw(_page(when, "Clear", None, reading), source="astrocamp_cloudhtml", site_id="nerpio",
+              retrieved_at=when, suffix="html", root=loose)
+    _legacy_watcher(archive, when, reading, True)       # guardada, pero gana la "corregida"
+    place = Path("raw") / "site=nerpio" / "source=astrocamp_cloudhtml"
+    for path in (loose / place).rglob("*.gz"):
+        _bundle(archive / place / "year=2026" / "month=12" / "20261206.tar.xz", path)
+    assert CHECK.main(["--archivo", str(archive)]) == 1
+
+
+def _bundle(target, path):
+    """Un paquete diario con una captura suelta (`archive.store_raw` la deja en gzip)."""
+    import gzip
+    import io
+    import tarfile
+    body = gzip.decompress(path.read_bytes())
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(target, "w:xz") as tar:
+        info = tarfile.TarInfo(path.name.removesuffix(".gz"))
+        info.size = len(body)
+        tar.addfile(info, io.BytesIO(body))
+
+
 # --- las notas ----------------------------------------------------------------------------------
 
 NIGHT = dt.date(2026, 12, 5)
@@ -393,6 +492,132 @@ def test_the_next_daily_pass_keeps_the_corrected_score(archive, tmp_path):
     after = NS.latest_scores(archive)[NIGHT]
     assert {k: after[k] for k in R.SENSOR_KEYS} == {k: fixed[k] for k in R.SENSOR_KEYS}
     assert after["vote"] == fixed["vote"]
+
+
+# El fotometro es el control: esta correccion no lo toca, y las horas suyas que votan en el
+# consenso hay que recalcularlas con el suelo de ESE archivo.
+PHOT_HOURS = [dt.datetime(2026, 12, 5, h, tzinfo=UTC) for h in (19, 20, 21, 22)]
+
+
+def _photometer(root, hours=PHOT_HOURS):
+    """Un cielo que sigue al modelo despejado con el suelo `FLOOR`."""
+    from astroweather.calibration import CLEAR_LEVEL_CENTRE
+    from astroweather.skymodel import predict
+    times = [h + dt.timedelta(minutes=m) for h in hours for m in range(0, 60, 5)]
+    skybackground._suelo_fichero.cache_clear()
+    skybackground._suelo_actual.cache_clear()
+    skybackground._serie_suelo.cache_clear()
+    write_canonical([{"site_id": "nerpio", "t_utc": t, "instrument_type": "TESS",
+                      "sky_mag_raw": p.predicted_mag + CLEAR_LEVEL_CENTRE, "instrument_id": "stars289",
+                      "source": "tess", "retrieved_at": SKY[4]}
+                     for t, p in zip(times, predict(times, root=root))],
+                    dataset="measurements", site_id="nerpio", root=root)
+
+
+@pytest.fixture
+def lit(archive):
+    """El archivo de siempre, con fotometro y una nota que lo recoge bien."""
+    NT.astropy_offline()
+    _photometer(archive)
+    _stored_score(archive, phot_hours=4, phot_clear_frac=1.0)
+    return archive
+
+
+def test_the_photometer_is_read_with_the_floor_of_its_own_archive(lit, tmp_path, caplog):
+    """H1: el suelo se leia siempre de `data/`; sin el, de una constante y sin decirlo."""
+    from astroweather.calibration import observed_clear_hours
+    truth = observed_clear_hours(since="2026-12-05", root=lit)
+    assert truth == {h.replace(tzinfo=None): True for h in PHOT_HOURS}
+    (lit / "sky_floor.json").unlink()
+    skybackground._suelo_fichero.cache_clear()
+    skybackground._suelo_actual.cache_clear()
+    skybackground._serie_suelo.cache_clear()
+    assert not any(observed_clear_hours(since="2026-12-05", root=lit).values()), \
+        "con la constante sale otra verdad: por eso no puede ser callada"
+    assert "se usa la constante" in caplog.text
+
+
+@pytest.mark.parametrize("content", [None, "{roto", '{"suelo": 3}', "{}"])
+def test_without_the_floor_the_scores_are_refused_and_nothing_is_written(lit, content):
+    (lit / "sky_floor.json").unlink()
+    if content is not None:
+        (lit / "sky_floor.json").write_text(content, encoding="utf-8")
+    skybackground._suelo_fichero.cache_clear()
+    before = _tree(lit)
+    for apply in (False, True):
+        with pytest.raises(SystemExit, match="sky_floor.json"):
+            R.run(lit, apply=apply)
+    assert _tree(lit) == before
+    assert R.run(lit, apply=True, scores=False)["reescritos"], "los sensores solos, si"
+
+
+def test_a_floor_that_does_not_reproduce_the_photometer_stops_everything(lit):
+    _floor(lit, 21.71)
+    skybackground._suelo_fichero.cache_clear()
+    skybackground._suelo_actual.cache_clear()
+    before = _tree(lit)
+    with pytest.raises(SystemExit, match="1 noches de 1 con las mismas horas: 2026-12-05"):
+        R.run(lit, apply=True)
+    assert _tree(lit) == before
+
+
+def test_the_photometer_of_the_score_never_moves(archive):
+    NT.astropy_offline()
+    _photometer(archive)
+    _stored_score(archive, phot_hours=4, phot_clear_frac=0.9995)     # a un redondeo de 1
+    lit = archive
+    R.run(lit, apply=True)
+    new = NS.latest_scores(lit)[NIGHT]
+    assert new["origin"] == "correccion"
+    assert new["phot_hours"] == 4
+    assert new["phot_clear_frac"] == pytest.approx(0.9995, abs=1e-6), "se copia, no se rehace"
+    # A las 20 y 21 UTC el CloudWatcher dice nublado y los otros dos, despejado; a las 22
+    # coinciden dos; a las 19 empatan (la allsky aun no pasa de 100 estrellas).
+    assert (new["consensus_hours"], new["consensus_clear_frac"]) == (3, 1.0)
+    assert new["vote"] == "despejada"
+
+
+def test_a_night_with_photometer_data_newer_than_its_score_is_left_alone(archive):
+    NT.astropy_offline()
+    _photometer(archive)
+    _stored_score(archive, phot_hours=3, phot_clear_frac=1.0)
+    old = NS.latest_scores(archive)[NIGHT]
+    out = R.run(archive, apply=True)
+    assert NS.latest_scores(archive)[NIGHT] == old
+    assert out["notas"]["noches con lecturas del fotometro posteriores a su nota, sin tocar"] == 1
+    assert out["reescritos"], "los sensores se corrigen igual"
+
+
+# --- entre desplegar el motor y corregir el archivo (H4) -------------------------------------------
+
+def _sensors(row):
+    return {k: row[k] for k in (*R.SENSOR_KEYS, "phot_hours", "phot_clear_frac", "vote")}
+
+
+def test_what_the_runner_scores_before_or_during_the_correction_is_cured(lit, tmp_path):
+    nowhere = tmp_path / "no-es-un-repo"
+    nowhere.mkdir()
+    twin = tmp_path / "gemelo"
+    shutil.copytree(lit, twin)
+    day = dt.datetime(2026, 12, 6, 12, tzinfo=UTC)
+    R.run(twin, apply=True, now=day)
+    good = _sensors(NS.latest_scores(twin)[NIGHT])
+
+    # El motor nuevo puntua con la allsky aun corrida: no la mira y no inventa horas.
+    NS.run_daily(lit, now=day, data_repo=nowhere, archive_repo=nowhere)
+    window = NS.latest_scores(lit)[NIGHT]
+    assert (window["sky_hours"], window["sky_clear_frac"]) == (9, 0.0), "lo guardado, sin mover"
+    R.run(lit, apply=True, now=day + dt.timedelta(hours=1))
+    assert _sensors(NS.latest_scores(lit)[NIGHT]) == good
+
+    # Una pasada que leyo el archivo ANTES y sube DESPUES tapa la nota buena; el motor no
+    # la recupera (`merge` no pierde horas) y repetir la herramienta, si.
+    late = {**{k: v for k, v in window.items() if k in good or k in ("site_id", "date")},
+            "scored_utc": day + dt.timedelta(hours=2), "origin": "diario"}
+    write_canonical([late], dataset=NS.DATASET, site_id="nerpio", root=lit)
+    assert _sensors(NS.latest_scores(lit)[NIGHT]) != good
+    R.run(lit, apply=True, now=day + dt.timedelta(days=1))
+    assert _sensors(NS.latest_scores(lit)[NIGHT]) == good
 
 
 def test_the_tool_recognises_the_rows_the_engine_writes_today():

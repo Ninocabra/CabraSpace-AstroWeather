@@ -175,7 +175,7 @@ def test_la_medida_diaria_no_borra_la_deriva(tmp_path, monkeypatch):
             return types.SimpleNamespace(
                 fetchall=lambda: [(h.replace(tzinfo=None), 21.9) for h in horas])
 
-    leer = lambda: json.loads(ruta.read_text(encoding="utf-8"))
+    leer = lambda root=None: json.loads(ruta.read_text(encoding="utf-8"))
     leer.cache_clear = lambda: None      # el original va con lru_cache
     monkeypatch.setattr(skybackground, "_suelo_fichero", leer)
     monkeypatch.setattr("astroweather.queries.connect", lambda root=None: _Con())

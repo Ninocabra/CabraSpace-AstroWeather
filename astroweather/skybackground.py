@@ -51,10 +51,12 @@ amplitude is not -- the zenith does cross |b| = 0.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 from astropy.coordinates import AltAz, SkyCoord, get_sun
@@ -64,6 +66,8 @@ import astropy.units as u
 from .ephem import location
 from .moonsky import mag_to_nl, nl_to_mag
 from .site import NERPIO, Site
+
+logger = logging.getLogger("astroweather.skybackground")
 
 # Natural floor away from the ecliptic, FITTED to this site: the 21.9 used as a
 # starting value is 0.19 mag too faint against seven years of measurement.
@@ -98,18 +102,26 @@ FLOOR_MIN_HORAS = 200
 FLOOR_FICHERO = "sky_floor.json"
 
 
-@lru_cache(maxsize=1)
-def _suelo_fichero() -> dict:
-    """Lo que hay escrito del suelo. `{}` si no hay nada legible."""
+@lru_cache(maxsize=8)
+def _suelo_fichero(root=None) -> dict:
+    """Lo que hay escrito del suelo en `root` (por defecto, `data/`). `{}` si no hay
+    nada legible, y entonces se dice: quien siga usara la constante de respaldo.
+
+    `root` existe desde el 23-12-2026. Se leia siempre el de `data/`, tambien al releer
+    OTRO archivo: desde una copia del repo sin `data/`, la verdad del fotometro de todo
+    el historico salia con 21,71 en vez de 22,06, sin un aviso."""
+    from .archive import DATA_ROOT
+    ruta = Path(root or DATA_ROOT) / FLOOR_FICHERO
     try:
-        from .archive import DATA_ROOT
-        ruta = DATA_ROOT / FLOOR_FICHERO
-        if not ruta.exists():
-            return {}
-        import json
-        return json.loads(ruta.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+        if ruta.exists():
+            import json
+            return json.loads(ruta.read_text(encoding="utf-8"))
+        porque = "no existe"
+    except Exception as error:
+        porque = type(error).__name__
+    logger.warning("suelo del cielo: %s %s; se usa la constante %.2f",
+                   ruta, porque, NATURAL_FLOOR_MAG)
+    return {}
 
 
 def _plausible(valor) -> float | None:
@@ -121,16 +133,16 @@ def _plausible(valor) -> float | None:
     return suelo if 20.0 <= suelo <= 22.5 else None
 
 
-@lru_cache(maxsize=1)
-def _suelo_actual() -> float:
-    return _plausible(_suelo_fichero().get("suelo")) or NATURAL_FLOOR_MAG
+@lru_cache(maxsize=8)
+def _suelo_actual(root=None) -> float:
+    return _plausible(_suelo_fichero(root).get("suelo")) or NATURAL_FLOOR_MAG
 
 
-@lru_cache(maxsize=1)
-def _serie_suelo() -> tuple[tuple[float, float], ...]:
+@lru_cache(maxsize=8)
+def _serie_suelo(root=None) -> tuple[tuple[float, float], ...]:
     """La deriva medida, como (instante en segundos UTC, suelo)."""
     puntos = []
-    for punto in _suelo_fichero().get("serie") or ():
+    for punto in _suelo_fichero(root).get("serie") or ():
         suelo = _plausible(punto.get("suelo"))
         if suelo is None:
             continue
@@ -144,7 +156,7 @@ def _serie_suelo() -> tuple[tuple[float, float], ...]:
     return tuple(sorted(puntos))
 
 
-def epoch_floor(when=None):
+def epoch_floor(when=None, root=None):
     """El suelo natural del sitio. Sin argumento, el de AHORA.
 
     EL SUELO NO ES UNA CONSTANTE Y TAMPOCO ES UN NUMERO: es una deriva. El
@@ -161,16 +173,18 @@ def epoch_floor(when=None):
     medida y se acota a sus extremos: fuera del archivo no se extrapola una
     tendencia, se usa el punto conocido mas cercano. Extrapolar una deriva es
     exactamente como se invento la constante que acabamos de jubilar.
+
+    `root` es el archivo que se esta releyendo: su suelo viaja con el.
     """
     if when is None:
-        return _suelo_actual()
+        return _suelo_actual(root)
 
-    serie = _serie_suelo()
+    serie = _serie_suelo(root)
     escalar = not hasattr(when, "__len__") or isinstance(when, (str, bytes))
     instantes = [when] if escalar else list(when)
     if not serie:
         # Sin serie medida, el comportamiento de siempre: un numero para todo.
-        actual = _suelo_actual()
+        actual = _suelo_actual(root)
         return actual if escalar else np.full(len(instantes), actual)
 
     xs = np.array([p[0] for p in serie], dtype=float)
@@ -525,7 +539,7 @@ def natural_background(times: list[datetime], altitudes_deg, azimuths_deg,
 
 def budget(times: list[datetime], site: Site = NERPIO, *,
            f107: float | None = None,
-           light_pollution_mag: float | None = None) -> list[SkyBudget]:
+           light_pollution_mag: float | None = None, root=None) -> list[SkyBudget]:
     """Natural sky background at the zenith, component by component.
 
     Moonlight and twilight are NOT included: they belong to skymodel.predict,
@@ -534,7 +548,7 @@ def budget(times: list[datetime], site: Site = NERPIO, *,
     latitudes, elongations = zenith_ecliptic(times, site)
     galactic_latitudes = zenith_galactic(times, site)
     floor_flux_por_instante = [mag_to_nl(m)
-                               for m in np.asarray(epoch_floor(times), dtype=float)]
+                               for m in np.asarray(epoch_floor(times, root), dtype=float)]
     results = []
     for index, when in enumerate(times):
         floor_flux = floor_flux_por_instante[index]
@@ -555,7 +569,7 @@ def budget(times: list[datetime], site: Site = NERPIO, *,
         total = nl_to_mag(natural_flux + pollution_flux)
         results.append(SkyBudget(
             t_utc=when,
-            natural_floor=float(epoch_floor(when)),
+            natural_floor=float(epoch_floor(when, root)),
             zodiacal=-zodiacal,
             galactic=-galactic,
             airglow=-airglow,
