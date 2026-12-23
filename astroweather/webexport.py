@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import itertools
 import json
+import logging
 import statistics
 from pathlib import Path
 
@@ -48,6 +50,55 @@ from .verification import wind_correction
 TOP_TARGETS = 3
 DEFAULT_PATH = DATA_ROOT / "web" / "noche.json"
 
+logger = logging.getLogger("astroweather.webexport")
+
+# LO FIABLE QUE ES CADA PLAZO, MEDIDO: noches juzgadas, aciertos de "Abierto"/"Cerrado",
+# aciertos de decir siempre "abre", y si la formula de capas bate CON CLARIDAD a los dos
+# rivales, "siempre abre" y la frecuencia del mes (el IC95, por bloques de noches seguidas,
+# excluye el cero en los dos). Sale de `tools/lead_skill.py` con el archivo del 23-12-2026:
+# noches del 17-09 al 21-12-2026, ajuste solo con noches anteriores y la prevision que habia
+# a las 15 UTC. Los 2 dias se quedan en la puerta (69 contra 59, [-0,025, +0,275]).
+# Esta es la UNICA llave de los plazos: para abrir uno, repetir la medida con mas noches
+# (`docs/mas_noches_2026-12.md`) y cambiar la tabla entera.
+LEAD_SKILL_TO = "2026-12-21"
+LEAD_SKILL = {
+    0: {"noches": 83, "aciertos": 76, "siempre_abre": 62, "desde": "2026-09-17", "clara": True},
+    1: {"noches": 81, "aciertos": 72, "siempre_abre": 60, "desde": "2026-09-18", "clara": True},
+    2: {"noches": 80, "aciertos": 69, "siempre_abre": 59, "desde": "2026-09-19", "clara": False},
+    3: {"noches": 79, "aciertos": 66, "siempre_abre": 58, "desde": "2026-09-20", "clara": False},
+    4: {"noches": 78, "aciertos": 63, "siempre_abre": 57, "desde": "2026-09-21", "clara": False},
+}
+
+
+def _publishable_leads() -> list[int]:
+    """Los plazos con pericia clara, seguidos desde el 0: detras de uno que no la tiene
+    no se publica ninguno."""
+    return list(itertools.takewhile(lambda d: LEAD_SKILL[d]["clara"], sorted(LEAD_SKILL)))
+
+
+def _reliability(lead_days: int) -> dict | None:
+    """`fiabilidad` de una noche: la medida de su plazo, en numeros y en una frase."""
+    skill = LEAD_SKILL.get(lead_days)
+    if skill is None:
+        return None
+    when, when_en = {0: ("el mismo día", "on the day"),
+                     1: ("un día antes", "one day ahead")}.get(
+        lead_days, (f"a {lead_days} días", f"{lead_days} days ahead"))
+    right, total, always = skill["aciertos"], skill["noches"], skill["siempre_abre"]
+    return {
+        **{k: skill[k] for k in ("noches", "aciertos", "siempre_abre", "desde")},
+        "hasta": LEAD_SKILL_TO,
+        "texto": f"Con la previsión de las 15 UTC, {when} acierta {right} de {total} noches; "
+                 f"decir siempre «abre», {always}.",
+        "texto_en": f"With the 15 UTC forecast, {when_en}, it is right on {right} of {total} "
+                    f"nights; always saying “opens”, on {always}.",
+    }
+
+
+def _is_weathernext(model: str | None) -> bool:
+    """Si en ese nombre de modelo (o de varios unidos con "+") entra WeatherNext."""
+    return "weathernext" in (model or "")
+
 
 def _hour(hour, serie: dict | None = None, site: Site | None = None,
           truth: str | None = None) -> dict:
@@ -68,8 +119,9 @@ def _hour(hour, serie: dict | None = None, site: Site | None = None,
     resolucion, no la sustituye.
     """
     # La nube cruda de WeatherNext NO se publica: sus terminos solo permiten
-    # difundir lo derivado (la probabilidad, el veredicto), no el dato.
-    cruda_publicable = not (getattr(hour, "cloud_model", None) or "").startswith("weathernext")
+    # difundir lo derivado (la probabilidad, el veredicto), no el dato. El modelo es el
+    # de ESTA hora, tambien con el plan B (`tonight._forecast_rows`).
+    cruda_publicable = not _is_weathernext(getattr(hour, "cloud_model", None))
     p = (round(hour.clear_probability, 3)
          if hour.clear_probability is not None else None)
     salida = {
@@ -161,12 +213,30 @@ WEATHERNEXT_CITATION = (
     "only and is not intended, validated, or approved for real world use.")
 
 
-# La de Open-Meteo, que con la formula de capas pasa a ser la fuente del veredicto:
-# su licencia (CC BY 4.0) pide credito y enlace.
+# La de Open-Meteo, que da el veredicto de esta noche con las dos formulas (el ECMWF de
+# la vigente, los cuatro modelos de la de capas). Su licencia, leida el 23-12-2026, es CC BY
+# 4.0 y pide credito, un ENLACE a open-meteo.com junto a donde se ven los datos, enlace a la
+# licencia y decir que se han modificado. `enlace_texto` es el trozo de la cita que la web
+# convierte en ese enlace.
+OPEN_METEO_URL = "https://open-meteo.com/"
 OPEN_METEO_TERMS_URL = "https://open-meteo.com/en/licence"
+OPEN_METEO_LINK_TEXT = "Weather data by Open-Meteo.com"
 OPEN_METEO_CITATION = (
-    "Weather data by Open-Meteo.com (CC BY 4.0, " + OPEN_METEO_TERMS_URL + "): modelos ECMWF IFS, "
-    "NOAA GFS, DWD ICON y Météo-France, combinados y modificados por CabraSpace.")
+    OPEN_METEO_LINK_TEXT + " (CC BY 4.0, " + OPEN_METEO_TERMS_URL + "): modelos ECMWF IFS, "
+    "NOAA GFS, DWD ICON y Météo-France, modificados por CabraSpace.")
+OPEN_METEO_CITATION_EN = (
+    OPEN_METEO_LINK_TEXT + " (CC BY 4.0, " + OPEN_METEO_TERMS_URL + "): ECMWF IFS, NOAA GFS, "
+    "DWD ICON and Météo-France models, modified by CabraSpace.")
+
+
+def _open_meteo_attribution(use: str) -> dict:
+    return {"fuente": "Open-Meteo (ECMWF IFS, NOAA GFS, DWD ICON y Météo-France)",
+            "uso": use,
+            "cita": OPEN_METEO_CITATION,
+            "cita_en": OPEN_METEO_CITATION_EN,
+            "enlace": OPEN_METEO_URL,
+            "enlace_texto": OPEN_METEO_LINK_TEXT,
+            "terminos": OPEN_METEO_TERMS_URL}
 
 
 def _atribucion_capas(salidas: list[dict]) -> list[dict]:
@@ -174,16 +244,14 @@ def _atribucion_capas(salidas: list[dict]) -> list[dict]:
     queda para la lluvia y el marcador, salvo que alguna noche haya caido a la vigente y
     salga de el: entonces su entrada es la de siempre."""
     weathernext = dict(_atribucion()[0])
-    if not any((n["modelo_nubes"] or "").startswith("weathernext") for n in salidas):
+    if not any(_is_weathernext(n["modelo_nubes"]) for n in salidas):
         weathernext["uso"] = ("cuando su pasada es la mas reciente, la lluvia de las puertas de "
                               "seguridad; y la comparación con las demás fórmulas. No da la "
                               "probabilidad de ninguna noche publicada. No se publican sus "
                               "valores: solo lo derivado de ellos.")
-    return [{"fuente": "Open-Meteo (ECMWF IFS, NOAA GFS, DWD ICON y Météo-France)",
-             "uso": ("la probabilidad de techo abierto de las noches con la fórmula de capas: "
-                     "nube baja, media y alta, probabilidad de lluvia y racha."),
-             "cita": OPEN_METEO_CITATION,
-             "terminos": OPEN_METEO_TERMS_URL}, weathernext]
+    return [_open_meteo_attribution(
+        "la probabilidad de techo abierto de las noches con la fórmula de capas: "
+        "nube baja, media y alta, probabilidad de lluvia y racha."), weathernext]
 
 
 def _atribucion() -> list[dict]:
@@ -193,7 +261,12 @@ def _atribucion() -> list[dict]:
                      "las puertas de seguridad. No se publican sus valores: solo "
                      "lo derivado de ellos."),
              "cita": WEATHERNEXT_CITATION,
-             "terminos": WEATHERNEXT_TERMS_URL}]
+             "terminos": WEATHERNEXT_TERMS_URL},
+            _open_meteo_attribution(
+                "la probabilidad de techo abierto de esta noche (la nube del ECMWF o, si falta, la "
+                "del modelo que dice `modelo_nubes`), la racha, la lluvia y el riesgo de tormenta "
+                "de las puertas de seguridad, el viento en altura del seeing y las nubes de la "
+                "cúpula.")]
 
 
 # El significado de las probabilidades de cada hora, publicado una vez en el
@@ -271,6 +344,78 @@ def _definicion_probabilidad(truth: str | None = None,
             "tiempo. Por hora es la probabilidad de cielo despejado." + comun)
 
 
+def _twilight(night) -> dict:
+    """Cuando se va el Sol de verdad y cuando vuelve. La duracion sola no sirve para
+    planificar: lo que se planifica es a que hora empieza."""
+    def minute(moment):
+        return moment.isoformat(timespec="minutes") if moment else None
+
+    return {"astronomico_desde": minute(night.dusk_astronomical),
+            "astronomico_hasta": minute(night.dawn_astronomical),
+            "ocaso": minute(night.sunset),
+            "orto": minute(night.sunrise)}
+
+
+def _window(night_report) -> dict | None:
+    window = night_report.best_window
+    return ({"desde": window[0].isoformat(), "hasta": window[1].isoformat(),
+             "p_media": round(window[2], 3)} if window else None)
+
+
+def _night_ahead(day: dt.datetime, lead_days: int, site: Site,
+                 root=None) -> tuple[dict | None, str | None]:
+    """Una noche de mas alla de maniana, LIGERA: (noche, None) o (None, por que no sale).
+
+    Solo si salio de la formula de capas, que es la unica con la pericia medida a ese
+    plazo (`LEAD_SKILL`); si cayo a la vigente no se publica. Y sin catalogo, seeing ni
+    recomendaciones: nadie elige objeto para dentro de dos noches, y es lo que cuesta.
+    Las claves que lleva se llaman y significan igual que en `noches`.
+    """
+    found = report(day, site, root)
+    if not found.hours:
+        return None, "no hay previsión que llegue hasta ella"
+    if found.formula != rooflayers.FORMULA_LAYERS:
+        return None, found.formula_warning or "no ha salido de la fórmula de capas"
+    night = night_for(day, site)
+    return {
+        "noche": found.night.isoformat(),
+        "antelacion_dias": lead_days,
+        "fiabilidad": _reliability(lead_days),
+        "crepusculo": _twilight(night),
+        "oscuridad_astronomica_h": round(found.dark_hours, 1),
+        "luna_iluminacion": round(found.moon_illumination, 3),
+        "probabilidad_de_abrir": round(found.opening_probability, 3),
+        "veredicto_abrir": _veredicto_abrir(found.opening_probability, found.verdict_window),
+        "horas_utilizables_esperadas": round(found.usable_hours, 1),
+        "mejor_ventana": _window(found),
+        "modelo_nubes": found.cloud_model,
+        "verdad_terreno": found.cloud_truth,
+        "formula": found.formula,
+        "formula_aviso": found.formula_warning,
+        "horas": [_hour(h, None, site, found.cloud_truth) for h in found.hours],
+    }, None
+
+
+def _nights_ahead(first: int, now: dt.datetime, site: Site, root=None) -> tuple[list, list]:
+    """Las noches ligeras desde el plazo `first`, y los avisos de las que no salen. Un
+    fallo aqui no puede dejar sin publicar esta noche y la de maniana."""
+    nights, notes = [], []
+    for lead in _publishable_leads():
+        if lead < first:
+            continue
+        day = now + dt.timedelta(days=lead)
+        try:
+            found, why = _night_ahead(day, lead, site, root)
+        except Exception as error:          # noqa: BLE001 -- se anota y se dice en el JSON
+            logger.exception("la noche a %d dias no se pudo calcular", lead)
+            found, why = None, f"fallo interno ({type(error).__name__})"
+        if found:
+            nights.append(found)
+        else:
+            notes.append(f"La noche a {lead} días no se publica: {why}.")
+    return nights, notes
+
+
 def _night(day: dt.datetime, site: Site, root=None, *,
            with_catalogue: bool = True) -> dict | None:
     night_report = report(day, site, root)
@@ -328,7 +473,6 @@ def _night(day: dt.datetime, site: Site, root=None, *,
     calibracion = _calibracion_fotometro()
     ordenados = sorted(targets, key=lambda t: (-t.q_expected, -t.q_conditional,
                                               t.target.name))
-    window = night_report.best_window
     # EL CIELO DE LA NOCHE, EN DOS NUMEROS QUE NO SON EL MISMO, y hasta hoy se
     # confundian en uno solo -- y encima con el signo cambiado.
     #
@@ -357,18 +501,7 @@ def _night(day: dt.datetime, site: Site, root=None, *,
     return {
         "noche": night_report.night.isoformat(),
         "oscuridad_astronomica_h": round(night_report.dark_hours, 1),
-        # Cuando se va el Sol de verdad y cuando vuelve. La duracion sola no
-        # sirve para planificar: lo que se planifica es a que hora empieza.
-        "crepusculo": {
-            "astronomico_desde": (night.dusk_astronomical.isoformat(timespec="minutes")
-                                  if night.dusk_astronomical else None),
-            "astronomico_hasta": (night.dawn_astronomical.isoformat(timespec="minutes")
-                                  if night.dawn_astronomical else None),
-            "ocaso": (night.sunset.isoformat(timespec="minutes")
-                      if night.sunset else None),
-            "orto": (night.sunrise.isoformat(timespec="minutes")
-                     if night.sunrise else None),
-        },
+        "crepusculo": _twilight(night),
         "luna_iluminacion": round(night_report.moon_illumination, 3),
         # La respuesta a la pregunta 1, que es la que manda.
         "probabilidad_de_abrir": round(night_report.opening_probability, 3),
@@ -406,9 +539,7 @@ def _night(day: dt.datetime, site: Site, root=None, *,
         # se queria la de capas y no se pudo o le falta un modelo, por que.
         "formula": night_report.formula,
         "formula_aviso": night_report.formula_warning,
-        "mejor_ventana": ({"desde": window[0].isoformat(),
-                           "hasta": window[1].isoformat(),
-                           "p_media": round(window[2], 3)} if window else None),
+        "mejor_ventana": _window(night_report),
         "horas": [_hour(h, serie_horaria, site, night_report.cloud_truth)
                   for h in night_report.hours],
         # Y la pregunta 2.
@@ -1128,15 +1259,23 @@ def _avisos_curva_techo(calibrator) -> list[str]:
 
 
 def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
+    """`nights` son las noches ENTERAS, las de `noches`. Con la formula de capas van ademas,
+    en `noches_siguientes`, las ligeras de los plazos con pericia medida (`LEAD_SKILL`).
+
+    Van APARTE y no al final de `noches` a proposito: quien lee `noches` (la web, la nota
+    diaria, el examen, la noche en curso) cuenta con que la primera es la de hoy, la
+    siguiente la de maniana y todas llevan cielo, catalogo y consejos.
+    """
     calibrator = load_calibrator()
     now = dt.datetime.now(dt.timezone.utc)
 
-    salidas = []
+    salidas, plazos = [], []
     for offset in range(nights):
         noche = _night(now + dt.timedelta(days=offset), site, root,
                        with_catalogue=(offset == 0))
         if noche:
             salidas.append(noche)
+            plazos.append(offset)
 
     avisos = []
     # Con la formula de capas, `confianza` describe esa. Si TODAS las noches han caido
@@ -1145,8 +1284,16 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
     # Una noche que cayo a la vigente lleva los avisos de la vigente, aunque otra no.
     vigente = not capas or any(n.get("formula") != rooflayers.FORMULA_LAYERS for n in salidas)
     ajuste = rooflayers.LayersFit.load(rooflayers.path_for(root)) if capas else None
+    siguientes = None
     if rooflayers.published_formula() == rooflayers.FORMULA_LAYERS:
         avisos.extend(_avisos_formula_capas(ajuste, salidas))
+        siguientes, sin_publicar = _nights_ahead(nights, now, site, root)
+        avisos.extend(sin_publicar)
+        for lead, noche in zip(plazos, salidas):
+            # La pericia medida es la de la formula de capas: la noche que cayo a la
+            # vigente no se la puede apuntar.
+            if noche.get("formula") == rooflayers.FORMULA_LAYERS:
+                noche["antelacion_dias"], noche["fiabilidad"] = lead, _reliability(lead)
     if calibrator is None and vigente:
         avisos.append("La probabilidad NO está calibrada: es la salida cruda "
                       "del modelo, que aquí es peor que la climatología.")
@@ -1215,6 +1362,8 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
             "altitud_m": site.site_elevation,
         },
         "noches": salidas,
+        # Las de despues, ligeras y solo con la formula de capas (`_nights_ahead`).
+        **({"noches_siguientes": siguientes} if siguientes is not None else {}),
         # Que es cada probabilidad de `noches[].horas[]`, dentro del JSON (M8).
         "campos_hora": _campos_hora_capas() if capas else CAMPOS_HORA,
         "atribucion": _atribucion_capas(salidas) if capas else _atribucion(),

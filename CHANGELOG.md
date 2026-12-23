@@ -12,6 +12,22 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 23-12-2026 (2) — Más noches, medidas y a la espera, y dos defectos de `noche.json`
+
+**Cambio.** Con la fórmula de capas encendida (hoy no lo está), cada noche dice lo fiable que
+es su antelación (`fiabilidad`) y `noche.json` gana `noches_siguientes`: noches ligeras, solo
+de los plazos con pericia demostrada. **Hoy sale vacía: ninguno pasa.**
+
+**Medido** (17-09 a 21-12, prequencial, intervalos por bloques de noches seguidas): a 2 días
+acierta 69 de 80 noches contra 59 de decir siempre «abre», +0,125 [−0,025, +0,275]: se queda
+en la puerta. A 3 días, 66 de 79 contra 58; a 4, 63 de 78 contra 57. El mismo día y la víspera
+sí pasan.
+
+**Arreglado, con cualquier fórmula.** El plan B de la nube firmaba con el modelo que no
+era, podía publicar la nube cruda de WeatherNext y se leía a sí mismo. Y faltaba la cita
+de Open-Meteo (CC BY 4.0). Con `vigente` nada más cambia: 29.857 valores iguales, 0
+distintos. Informe: `docs/mas_noches_2026-12.md`. Tests: `tests/test_mas_noches.py`.
+
 ## 23-12-2026 — La fórmula de capas, en la sombra
 
 **Cambio.** Una fórmula nueva para P(techo abierto): nube baja, media y alta de cuatro

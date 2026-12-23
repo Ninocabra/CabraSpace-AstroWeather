@@ -52,7 +52,7 @@ class _Conexion:
 @pytest.fixture
 def archivo(monkeypatch):
     """Nube del modelo calibrado; racha y CAPE de OTRO modelo, como en la vida."""
-    nubes = [(HORA, 5.0, 12.0)]                       # valid, cloud_total, lead_h
+    nubes = [(HORA, 5.0, 12.0, "ecmwf_ifs025")]       # valid, cloud_total, lead_h, model
     seguridad = [(HORA, 1.2, 9.0, 0.0, 5.0, 2500.0, "ecmwf_ifs", "ecmwf_ifs")]
     monkeypatch.setattr(tonight, "connect",
                         lambda root=None: _Conexion(nubes, seguridad))
@@ -61,10 +61,11 @@ def archivo(monkeypatch):
 def test_la_racha_llega_aunque_venga_de_otro_modelo(archivo):
     filas = tonight._forecast_rows(NERPIO, INICIO, FIN, None, "ecmwf_ifs025")
     assert len(filas) == 1
-    valid, nube, viento, racha, precip, pprec, cape, lead, modelo_lluvia = filas[0]
+    valid, nube, viento, racha, precip, pprec, cape, lead, modelo_lluvia, modelo_nube = filas[0]
     assert nube == 5.0, "la nube sigue saliendo del modelo calibrado"
     assert racha == 9.0, "la racha tiene que llegar aunque la publique otro modelo"
     assert cape == 2500.0
+    assert (modelo_nube, modelo_lluvia) == ("ecmwf_ifs025", "ecmwf_ifs")
     assert pprec == 5.0
 
 
@@ -86,7 +87,7 @@ def test_sin_ninguna_fila_de_seguridad_la_hora_sigue_saliendo(monkeypatch):
     Lo que NO puede pasar es que la falta de racha tumbe el informe entero: la
     nube sigue siendo útil y la ausencia se trata en las puertas.
     """
-    nubes = [(HORA, 5.0, 12.0)]
+    nubes = [(HORA, 5.0, 12.0, "ecmwf_ifs025")]
     monkeypatch.setattr(tonight, "connect", lambda root=None: _Conexion(nubes, []))
     filas = tonight._forecast_rows(NERPIO, INICIO, FIN, None, "ecmwf_ifs025")
     assert len(filas) == 1
