@@ -131,6 +131,13 @@ sale de `root`, la constante se avisa en el log, y `rehacer_sensores.py` usa el 
 de control: si falta el suelo o lo recalculado no da lo que dice cada nota, se niega
 antes de escribir. En produccion los dos sitios son el mismo y nada cambia.
 
+**La puerta antes de subirlo.** El comprobador solo miraba si lo guardado cuadra con el
+crudo: con la allsky entera borrada decia "todo cuadra". Ahora compara ademas con el
+commit de partida del archivo (el ultimo comun con el remoto; `--desde` pone otro) y sale
+1 si falta una sola fila de las que habia, tenga crudo o no, o si una fila de la allsky
+lleva una version que los lectores no cuentan. Lo que ya faltaba se dice y no es un fallo:
+6 capturas de la allsky y 14 lecturas del CloudWatcher.
+
 **Mientras el archivo no este corregido**, las filas de la allsky anteriores a la 0.3.0 no
 cuentan (`nighttruth.ALLSKY_DATED`): ni en la verdad de la noche ni en
 `salud.allsky_corte`, que si no daria un aviso falso (4 de 7 noches el 09-12) y dice
