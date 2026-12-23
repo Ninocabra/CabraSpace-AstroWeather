@@ -3,6 +3,8 @@
 
     python tools/noche_en_curso.py --root <archivo>              el examen (~1 min)
     python tools/noche_en_curso.py --root <archivo> --noche 2026-12-05   una noche, pasada a pasada
+    python tools/noche_en_curso.py --root <archivo> --aperturas  cuando abren y que vale cada lectura
+    python tools/noche_en_curso.py --root <archivo> --previsiones otra.csv   el examen sobre OTRA formula
 
 Solo lee. Corre el codigo de PRODUCCION (`nowcast.correct_hours`) en cada pasada
 real del colector, con la lectura del techo por su `retrieved_at`, el
@@ -19,8 +21,8 @@ RIVALES: la publicada tal cual, `sigue_igual` (0 o 1, lo que diga el techo ahora
 y `sigue_suave` (la frecuencia con que seguia igual a esa distancia en las noches
 anteriores: la persistencia sin el castigo de decir 0 o 1).
 
-CONTROL: `barajada` corrige cada noche con las lecturas de OTRA noche, a las mismas
-horas desde el ocaso. Si eso "mejorara", la mejora no vendria del techo.
+CONTROL: `barajada` corrige cada noche con las lecturas de OTRA noche del examen, a
+las mismas horas desde el ocaso. Si eso "mejorara", la mejora no vendria del techo.
 """
 
 from __future__ import annotations
@@ -44,11 +46,12 @@ MODELS = ("publicada", "corregida", "congelada", "sigue_igual", "sigue_suave", "
 
 
 def predict(one, frame, params, obs=None):
-    """{hora: (publicada, corregida)} de una pasada, con el codigo de produccion."""
+    """{hora: (publicada, corregida, sin puerta)} de una pasada, con el codigo de
+    produccion."""
     left, is_open, _ = N.correct_hours(
         one.hours, obs or one.obs, one.now, sunset=frame.sunset,
         dusk=frame.dusk_astronomical, dawn=frame.dawn_astronomical, params=params)
-    return {h["t"]: (h["p"], h["q"]) for h in left}, is_open
+    return {h["t"]: (h["p"], h["q"], h["safe"] is not False) for h in left}, is_open
 
 
 def soft_persistence(pairs):
@@ -65,6 +68,8 @@ def shuffled_observations(passes, frames, seed):
     """La lectura que hubo a la misma distancia del ocaso en otra noche al azar."""
     rng = np.random.default_rng(seed)
     nights = sorted({p.night for p in passes})
+    if len(nights) < 2:
+        raise ValueError("para barajar hacen falta al menos dos noches")
     order = list(nights)
     while any(a == b for a, b in zip(nights, order)):
         order = list(rng.permutation(nights))
@@ -82,15 +87,14 @@ def shuffled_observations(passes, frames, seed):
     return out
 
 
-def exam(passes, frames, *, first=EXAM_FROM, seed=7):
-    """Una fila por (pasada, lectura futura) de las noches del examen."""
-    pairs = N.training_pairs(passes, frames)
+def exam(passes, frames, *, first=EXAM_FROM, seed=7, fitted_on=None):
+    """Una fila por (pasada, lectura futura) de las noches del examen. `fitted_on`:
+    las pasadas con las que se ajusta, si no son las mismas que se examinan."""
+    pairs = N.training_pairs(fitted_on or passes, frames)
     frozen = N.fit([p for p in pairs if p[0] < first])
-    shuffled = shuffled_observations(passes, frames, seed)
+    examined = [p for p in passes if p.night >= first]
     rows, track, params, soft, current = [], [], None, None, None
-    for one, fake in zip(passes, shuffled):
-        if one.night < first:
-            continue
+    for one, fake in zip(examined, shuffled_observations(examined, frames, seed)):
         if one.night != current:
             current = one.night
             before = [p for p in pairs if p[0] < one.night]
@@ -106,7 +110,9 @@ def exam(passes, frames, *, first=EXAM_FROM, seed=7):
             if hour not in mine:
                 continue
             lead = (t - one.now).total_seconds() / 3600
-            rows.append((one.night, lead, is_open is not None,
+            # 0: la lectura no contaba; 1: contaba y una puerta cierra la hora; 2: libre.
+            kind = 0 if is_open is None else 1 + mine[hour][2]
+            rows.append((one.night, lead, kind,
                          (t - frame.dusk_astronomical).total_seconds() / 3600, float(opened),
                          mine[hour][0], mine[hour][1], ice[hour][1], float(roof_now),
                          soft.get((roof_now, round(lead * 2)), 0.5), ctrl[hour][1]))
@@ -159,6 +165,66 @@ def show(title, lines, models=MODELS):
               f"{ic(r['d_barajada'])} |")
 
 
+def openings(root, safety):
+    """Cuando abren respecto al ocaso, y cuantas veces acaba abierto un techo segun
+    lo que decia la lectura. Todas las noches con lecturas seguidas al anochecer."""
+    from astroweather.ephem import night_for
+    by_night: dict = {}
+    for t, opened, _ in N.roof_readings(root):
+        by_night.setdefault(N.night_label(t), []).append((t, opened > 0))
+    first, dense, closed_then = [], 0, {}
+    for night, rows in sorted(by_night.items()):
+        f = night_for(dt.datetime(night.year, night.month, night.day, 12, tzinfo=N.UTC))
+        hour = lambda t: (t - f.sunset).total_seconds() / 3600      # noqa: B023,E731
+        around = [hour(t) for t, _ in rows if -1.1 <= hour(t) <= 3]
+        if len(around) < 6 or max(np.diff(around)) > 0.75:
+            continue
+        dense += 1
+        start = next((t for t, o in rows if o and hour(t) > -1.5
+                      and t < f.dawn_astronomical), None)
+        if start:
+            first.append((hour(start), (start - f.dusk_astronomical).total_seconds() / 3600))
+        for i, (t, is_open) in enumerate(rows):
+            if not (-1 <= hour(t) and t < f.dawn_astronomical):
+                continue
+            later = [o for u, o in rows[i + 1:] if 0.75 <= (u - t).total_seconds() / 3600 <= 1.25]
+            if not later:
+                continue
+            x = hour(t)
+            when = ("antes del ocaso" if x < 0 else "0-30 min tras el ocaso" if x < 0.5
+                    else "30-60 min tras el ocaso" if x < 1 else "mas de 1 h tras el ocaso")
+            kind = ("abierto" if is_open else "cerrado",
+                    {True: "Safe", False: "Unsafe", None: "sin dato"}[safety.get(t)], when)
+            c = closed_then.setdefault(kind, [0, 0, set()])
+            c[0] += 1
+            c[1] += later[0]
+            c[2].add(night)
+    first = np.array(first)
+    print(f"\n### Primera lectura con el techo abierto ({dense} noches con lecturas seguidas, "
+          f"{len(first)} abrieron)")
+    for name, column in (("ocaso", 0), ("noche astronomica", 1)):
+        print(f"  respecto a {name}: percentiles 10/25/50/75/90 = "
+              + " / ".join(f"{q:+.2f} h" for q in np.percentile(first[:, column],
+                                                                [10, 25, 50, 75, 90])))
+    for limit in (0, 0.25, 0.5, 1, 2):
+        print(f"  abiertas a ocaso {limit:+g} h: {(first[:, 0] <= limit).sum()} de {len(first)}")
+    print("\n| lectura | seguridad | momento | lecturas | noches | abierto 1 h despues |")
+    print("|---|---|---|---|---|---|")
+    for kind, (n, opened, nights) in sorted(closed_then.items()):
+        print(f"| {' | '.join(kind)} | {n} | {len(nights)} | {opened / n:.2f} |")
+
+
+def with_forecast(passes, path):
+    """Las mismas pasadas con OTRA probabilidad horaria (CSV `t_utc,p`), dejando
+    cerradas las horas que cerraba una puerta. Para saber si la correccion
+    aguanta un cambio de formula sin reajustarla."""
+    import csv
+    with open(path, newline="", encoding="utf-8") as f:
+        other = {N._when(r["t_utc"]): float(r["p"]) for r in csv.DictReader(f)}
+    return [replace(one, hours=[{**h, "p": 0.0 if h["safe"] is False else other[h["t"]]}
+                                for h in one.hours if h["t"] in other]) for one in passes]
+
+
 def show_night(passes, frames, night, params):
     """Una noche real, pasada a pasada: lo que se habria publicado."""
     frame = frames[night]
@@ -183,11 +249,16 @@ def main(argv=None) -> int:
     parser.add_argument("--sin-seguridad", action="store_true",
                         help="ignora el Safe/Unsafe: cuanto aporta mirarlo")
     parser.add_argument("--barajes", type=int, default=20)
+    parser.add_argument("--aperturas", action="store_true")
+    parser.add_argument("--previsiones", type=Path, default=None)
     args = parser.parse_args(argv)
     NT.astropy_offline()
     started = time.time()
     frames: dict = {}
     safety = {} if args.sin_seguridad else N.safety_history(args.root)
+    if args.aperturas:
+        openings(args.root, safety)
+        return 0
     passes = N.replay(args.root, safety=safety, frames=frames)
     print(f"{len(passes)} pasadas de {len({p.night for p in passes})} noches, "
           f"{sum(p.obs.safe is not None for p in passes)} con seguridad "
@@ -196,15 +267,24 @@ def main(argv=None) -> int:
         for night in args.noche:
             show_night(passes, frames, night, N.PARAMS)
         return 0
-    rows, track, frozen = exam(passes, frames, first=args.desde)
+    published = passes = N.thinned(passes)
+    if args.previsiones:
+        passes = with_forecast(passes, args.previsiones)
+    rows, track, frozen = exam(passes, frames, first=args.desde, fitted_on=published)
     print("congelada:", asdict(frozen))
     for night, params in track[::9] + track[-1:]:
         print(f"  antes del {night}: abierto {params.open_level:+.2f}, cerrado "
               f"{params.closed_level:+.2f}, memoria {params.open_memory_h:.2f} h abierto y "
               f"{params.closed_memory_h:.2f} h cerrado")
-    print("con todo:", asdict(N.fit(N.training_pairs(passes, frames))))
+    print("con todo:", asdict(N.fit(N.training_pairs(published, frames))))
     show("Toda la noche, todas las pasadas", table(rows))
     show("Solo pasadas en las que la lectura contaba", table(rows, keep=lambda r: r[2]))
+    show("De esas, las horas que no cierra ninguna puerta", table(rows, keep=lambda r: r[2] == 2))
+    gated = [r for r in rows if r[2] == 1 and r[8] and abs(r[1] - 0.5) <= 0.25]
+    if gated:
+        print(f"\nTecho abierto y hora cerrada por una puerta, a 0.5 h: {len(gated)} lecturas de "
+              f"{len({r[0] for r in gated})} noches; seguia abierto el "
+              f"{np.mean([r[4] for r in gated]):.0%}")
     show("Horas de las dos primeras de la noche astronomica", table(rows, keep=lambda r: r[3] < 2))
     show("Resto de la noche", table(rows, keep=lambda r: r[3] >= 2))
     # Un solo baraje puede salir bien por suerte: se miran varios.
@@ -223,10 +303,9 @@ def main(argv=None) -> int:
 def exam_shuffled(rows, passes, frames, track, seed, first):
     """Las mismas filas con otra permutacion de noches en la columna barajada."""
     nights = [t[0] for t in track]
-    out, fakes = [], shuffled_observations(passes, frames, seed + 100)
-    for one, fake in zip(passes, fakes):
-        if one.night < first:
-            continue
+    examined = [p for p in passes if p.night >= first]
+    out = []
+    for one, fake in zip(examined, shuffled_observations(examined, frames, seed + 100)):
         params = track[bisect_right(nights, one.night) - 1][1]
         ctrl, _ = predict(one, frames[one.night], params, obs=fake)
         for t, _ in one.later:

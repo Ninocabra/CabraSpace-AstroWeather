@@ -23,15 +23,16 @@ anteriores al 27-10-2026 (docs/noche_en_curso_2026-12.md).
 
 CUANDO NO SE TOCA NADA (se devuelve la publicada tal cual, y se dice el motivo):
 
-* `aun_no_abren`: techo cerrado antes de ocaso + 30 min. Medido en 33 noches (27-08
-  a 26-10): el observatorio no espera a la noche astronomica, abre alrededor del
-  OCASO (mediana, 13 min despues; 21 de las 23 noches que abrieron a su hora lo
-  hicieron antes de 35 min). Antes de eso un techo cerrado es lo normal.
+* `aun_no_abren`: techo cerrado antes de ocaso + 30 min. El observatorio no
+  espera a la noche astronomica: abre alrededor del OCASO (62 aperturas entre
+  agosto y diciembre: mediana, 5 min despues; 44 antes de los 30 min). Hasta
+  entonces un techo cerrado no dice nada del tiempo.
 * `lectura_vieja` / `sin_lectura`: mas de 90 min sin leer, o nada que leer.
-* `lectura_contradictoria`: techo cerrado con el observatorio ya en "Safe" (esta
-  a punto de abrir) o abierto con "Unsafe" (a punto de cerrar), o solo algunos
-  techos abiertos. En esas 7 noches el cerrado-y-seguro estaba abierto a la
-  media hora el 60 % de las veces, contra el 4 % del cerrado-y-no-seguro.
+* `lectura_contradictoria`: techo cerrado con el observatorio ya en "Safe" (puede
+  estar a punto de abrir) o abierto con "Unsafe" (a punto de cerrar), o solo
+  algunos techos abiertos. Pasada la primera hora tras el ocaso, un techo cerrado
+  estaba abierto una hora despues el 51 % de las veces con "Safe" y el 8 % con
+  "Unsafe". (Todo esto: `tools/noche_en_curso.py --aperturas`.)
 
 TRES GARANTIAS que no dependen del ajuste:
 
@@ -39,8 +40,10 @@ TRES GARANTIAS que no dependen del ajuste:
   sube nunca, aunque el techo este abierto ahora: la lluvia prevista sigue
   cerrando.
 * Un techo cerrado nunca sube una hora y uno abierto nunca la baja.
-* Solo hay bloque desde el ocaso hasta el final de la noche astronomica; fuera,
-  `tonight_block` devuelve None.
+* Solo hay bloque desde el ocaso hasta que se acaba la ultima casilla de noche
+  astronomica; fuera, `tonight_block` devuelve None. Que casillas son de noche lo
+  decide la regla del producto (su punto medio), asi que si el alba cae a y cuarto
+  ese ultimo cuarto de hora ya no cuenta, ni aqui ni en `noche.json`.
 
 QUE NOCHE. Desde las 00 UTC `noche.json` ya no lleva la noche que esta pasando
 (`webexport.build` empieza por el dia de HOY): la pasada de las 02-03 UTC la
@@ -104,9 +107,14 @@ class Params:
 # ajuste noche a noche esta en el informe), y un fichero suelto tendria que viajar
 # por el archivo (`archivepush.LOOSE`, `colector.yml`) y podria pisarlo una maquina
 # atrasada, para ganar nada. Se rehacen con
-# `python -m astroweather.nowcast --fit --root <archivo>` (~15 s), y `fit()`
+# `python -m astroweather.nowcast --fit --root <archivo>` (~35 s), y `fit()`
 # queda lista para quien quiera meterla en un examen automatico.
-PARAMS = Params(open_level=4.0, closed_level=-3.0, open_memory_h=2.0, closed_memory_h=2.0)
+#
+# Estos salen de las 77 noches con lecturas que cuentan entre el 29-08 y el
+# 16-12-2026 (del 17 al 22-12 una puerta cerro todas las horas: no ensenan nada).
+# El examen NO se hizo con ellos, sino con los de cada noche anterior.
+PARAMS = Params(open_level=3.91, closed_level=-3.39, open_memory_h=3.22, closed_memory_h=2.64,
+                fitted_at="2026-12-23", nights=77, pairs=12164, last_night="2026-12-16")
 
 
 # --- la correccion --------------------------------------------------------------
@@ -175,10 +183,11 @@ def observation_from_panel(panel: dict | None) -> Observation:
         read = _when(panel.get("leido_utc"))
         # Una pagina CONGELADA se descarga perfectamente: si la estacion y los
         # detectores de nubes estan parados, lo que diga del techo tampoco es de
-        # ahora. Se fecha por la estacion, que es lo ultimo que se movio.
-        measured = _when(panel.get("medido_utc"))
-        if measured and not panel.get("fresco") and not panel.get("cielo_fresco"):
-            read = measured
+        # ahora. Se fecha por la estacion, que es lo ultimo que se movio; si
+        # tampoco vino, nada dice de cuando es, y una lectura sin hora no cuenta.
+        # (0 de 1.937 paneles nocturnos hasta el 23-12-2026: es un seguro.)
+        if not panel.get("fresco") and not panel.get("cielo_fresco"):
+            read = _when(panel.get("medido_utc"))
         return Observation(read, roof_state(int(opened), int(total)), int(opened),
                            int(total), safe)
     if panel.get("techos_estado_archivo") is not None:
@@ -191,8 +200,10 @@ def observation_from_panel(panel: dict | None) -> Observation:
 def evidence(obs: Observation, now: dt.datetime,
              sunset: dt.datetime) -> tuple[bool | None, str | None]:
     """(abierto si/no, None) si la lectura cuenta; (None, motivo) si no."""
-    if obs.state is None or obs.read_utc is None:
+    if obs.state is None:
         return None, "sin_lectura"
+    if obs.read_utc is None:
+        return None, "lectura_vieja"
     age = now - obs.read_utc
     if age > MAX_AGE or age < -CLOCK_SLACK:
         return None, "lectura_vieja"
@@ -356,6 +367,12 @@ def _clock(t: dt.datetime) -> str:
     return t.astimezone(LOCAL).strftime("%H:%M")
 
 
+def _percent(p: float) -> int:
+    """Redondeo como el del navegador (`Math.round`), no el de Python (al par): el
+    texto y la cifra que pinte la web tienen que decir lo mismo."""
+    return math.floor(p * 100 + 0.5)
+
+
 def _next_full_hour(left: list[dict], now: dt.datetime) -> dict:
     """La casilla de la que habla el texto: la siguiente entera, o la que quede."""
     return next((h for h in left if h["t"] >= now), left[-1])
@@ -369,10 +386,10 @@ def texts(left: list[dict], is_open: bool | None, reason: str | None, obs: Obser
         doubt = {
             "sin_lectura": ("Sin lectura del techo", "No roof reading"),
             "lectura_vieja": ("Sin lectura reciente del techo", "No recent roof reading"),
-            "aun_no_abren": (f"Techo cerrado a las {at}, lo normal a esta hora: suelen abrir "
+            "aun_no_abren": (f"Techo cerrado a las {at}, pero aún no dice nada: suelen abrir "
                              "alrededor del ocaso",
-                             f"Roof closed at {at}, which is normal at this hour: it usually "
-                             "opens around sunset"),
+                             f"Roof closed at {at}, but that says little yet: they usually "
+                             "open around sunset"),
             "lectura_contradictoria": (
                 (f"Techo cerrado a las {at} con el observatorio ya en seguro: puede estar a "
                  "punto de abrir",
@@ -388,20 +405,25 @@ def texts(left: list[dict], is_open: bool | None, reason: str | None, obs: Obser
         es, en = doubt[0] + ". Vale la previsión.", doubt[1] + ". The forecast stands."
     else:
         h = _next_full_hour(left, now)
-        slot = (_clock(h["start"]), _clock(h["end"]))
+        start, end = _clock(h["start"]), _clock(h["end"])
+        changes = h["start"].astimezone(LOCAL).utcoffset() != h["end"].astimezone(LOCAL).utcoffset()
+        # La noche en que se retrasa el reloj hay una hora que va "de 02:00 a 02:00".
+        slot_es = f"{start} a {end}" + (" (cambio de hora)" if changes else "")
+        slot_en = f"{start} to {end}" + (" (clock change)" if changes else "")
         es = f"Techo {'abierto' if is_open else 'cerrado'} a las {at}."
         en = f"Roof {'open' if is_open else 'closed'} at {at}."
         if h["safe"] is False:
             gate = _GATE.get(h["limits"], ("riesgo", "a hazard"))
-            es += (f" Aun así, de {slot[0]} a {slot[1]} la previsión de {gate[0]} da la hora "
-                   "por cerrada.")
-            en += (f" Even so, from {slot[0]} to {slot[1]} the forecast of {gate[1]} rules "
-                   "that hour out.")
+            es += (f" {'Aun así, de' if is_open else 'De'} {slot_es} la previsión de {gate[0]} "
+                   "da la hora por cerrada.")
+            en += (f" {'Even so, from' if is_open else 'From'} {slot_en} the forecast of "
+                   f"{gate[1]} rules that hour out.")
         else:
-            es += (f" De {slot[0]} a {slot[1]}, {h['q']:.0%} de probabilidad de que esté "
-                   f"abierto (la previsión decía {h['p']:.0%}).").replace("%", " %")
-            en += (f" From {slot[0]} to {slot[1]}, {h['q']:.0%} chance that it is open "
-                   f"(the forecast said {h['p']:.0%}).")
+            q, p = _percent(h["q"]), _percent(h["p"])
+            es += (f" De {slot_es}, {q} % de probabilidad de que esté abierto "
+                   f"(la previsión decía {p} %).")
+            en += (f" From {slot_en}, {q}% chance that it is open "
+                   f"(the forecast said {p}%).")
     if window:
         es += f" Queda noche útil de {_clock(window['desde'])} a {_clock(window['hasta'])}."
         en += f" Usable night left: {_clock(window['desde'])} to {_clock(window['hasta'])}."
@@ -432,6 +454,8 @@ def build_block(published: tuple, obs: Observation, now: dt.datetime, frame,
         dawn=frame.dawn_astronomical, params=params)
     if not left:
         return None
+    for h in left:          # se redondea UNA vez: horas, ventana y texto, la misma cifra
+        h["p"], h["q"] = round(h["p"], 3), round(h["q"], 3)
     window = longest_window(left)
     es, en = texts(left, is_open, reason, obs, now, window)
 
@@ -454,8 +478,8 @@ def build_block(published: tuple, obs: Observation, now: dt.datetime, frame,
         "prevision_utc": _iso(generated),
         "horas": [{
             "t_utc": _iso(h["t"]),
-            "p_publicada": round(h["p"], 3),
-            "p_corregida": round(h["q"], 3),
+            "p_publicada": h["p"],
+            "p_corregida": h["q"],
             "seguro_para_abrir": h["safe"],
         } for h in left],
         "ventana": ({"desde": _iso(window["desde"], "minutes"),
@@ -477,7 +501,8 @@ def tonight_block(panel: dict | None, *, data_repo: Path | None, root: Path | No
                   params: Params = PARAMS) -> dict | None:
     """El bloque `noche_en_curso` de esta pasada, o None fuera de la noche.
 
-    De noche quiere decir desde el ocaso hasta el fin de la noche astronomica.
+    De noche quiere decir desde el ocaso hasta la ultima casilla de noche
+    astronomica (`remaining_hours`).
     None tambien si nadie ha publicado una prevision para esta noche: no hay nada
     que corregir y este modulo no se inventa una.
     """
@@ -500,10 +525,11 @@ def tonight_block(panel: dict | None, *, data_repo: Path | None, root: Path | No
 #
 # POR QUE NO SE GUARDA NADA NUEVO EN EL ARCHIVO. Cada bloque publicado queda ya en
 # el historial git de `ahora.json` (repo de datos, un commit por pasada), que no se
-# puede reescribir en silencio; y se puede rehacer entero desde el archivo, porque
-# sus dos entradas estan alli con la hora a la que se supieron: el techo
-# (`measurements`, `retrieved_at`) y lo publicado (`night_publications`). Un
-# almacen mas serian ~7.000 Parquet al anio para repetir lo mismo.
+# puede reescribir en silencio; y se puede rehacer desde el archivo, porque sus
+# entradas estan alli con la hora a la que se supieron: el techo (`measurements`,
+# `retrieved_at`), el "Safe/Unsafe" (las paginas de `raw/`) y lo publicado
+# (`night_publications`). Un almacen mas serian miles de Parquet al anio para
+# repetir lo mismo.
 
 @dataclass(frozen=True)
 class Pass:
@@ -616,20 +642,21 @@ PRIOR = ((3.0, 1.5), (-3.0, 1.5), (math.log(2.0), 0.5), (math.log(2.0), 0.5),
          (0.0, 1.0), (1.0, 0.5))
 
 
+def thinned(passes: list[Pass]) -> list[Pass]:
+    """Una pasada por media hora: en agosto se raspaba cada 10 minutos y esas cuatro
+    noches pesarian nueve veces mas que las demas."""
+    first: dict[int, Pass] = {}
+    for one in passes:
+        first.setdefault(int(one.now.timestamp() // 1800), one)
+    return list(first.values())
+
+
 def training_pairs(passes: list[Pass], frames: dict) -> list[tuple]:
     """(noche, p publicada, horas hasta la lectura futura, abierto ahora, abierto
     entonces) de las pasadas cuya lectura CUENTA (`evidence`) y las horas sin
-    puerta cerrada.
-
-    Una pasada por media hora: en agosto se raspaba cada 10 minutos y esas cuatro
-    noches pesarian nueve veces mas que las demas.
-    """
-    pairs, seen = [], set()
-    for one in passes:
-        half = (one.night, int(one.now.timestamp() // 1800))
-        if half in seen:
-            continue
-        seen.add(half)
+    puerta cerrada."""
+    pairs = []
+    for one in thinned(passes):
         is_open, _ = evidence(one.obs, one.now, frames[one.night].sunset)
         if is_open is None:
             continue
