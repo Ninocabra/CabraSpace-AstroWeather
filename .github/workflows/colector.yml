@@ -22,7 +22,8 @@
 #   REPOS_TOKEN     PAT clasico con scope `repo`, para leer y escribir en los
 #                   repos de archivo (privado) y de datos (publico). El
 #                   GITHUB_TOKEN de serie solo vale para ESTE repositorio.
-#   AEMET_API_KEY   la de `.env`. Caduca el 05-12-2026.
+#   AEMET_API_KEY   caduca cada tres meses (la de ahora, el 05-12-2026). Como se
+#                   renueva: docs/aprendizaje_continuo.md, seccion 3.
 #   ADS_URL         \ las dos de Copernicus ADS, tambien de `.env`.
 #   ADS_KEY         /
 #

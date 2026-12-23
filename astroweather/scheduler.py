@@ -57,6 +57,12 @@ def _configure_logging(verbose: bool = True) -> None:
 # Running tally, so the heartbeat can report health instead of just liveness.
 TALLY: dict[str, dict[str, int]] = {}
 
+# Cuando termino bien cada trabajo EN ESTE PROCESO, y el tipo del error si su
+# ultimo intento fallo. Lo lee `salud`: el estado que hay en disco cuando ella
+# corre es todavia el de la pasada anterior.
+LAST_OK: dict[str, datetime] = {}
+LAST_ERROR: dict[str, str] = {}
+
 
 def guarded(name: str, function, *args, **kwargs):
     """Run one job so that its failure cannot take the others down with it."""
@@ -67,11 +73,14 @@ def guarded(name: str, function, *args, **kwargs):
         try:
             result = function(*args, **kwargs)
             stats["ok"] += 1
+            LAST_OK[name] = started
+            LAST_ERROR.pop(name, None)
             elapsed = (datetime.now(timezone.utc) - started).total_seconds()
             logger.info("%-18s ok   (%.1fs) %s", name, elapsed,
                         f"filas={result}" if isinstance(result, int) else "")
         except Exception as error:
             stats["failed"] += 1
+            LAST_ERROR[name] = type(error).__name__
             logger.error("%-18s FALLO %s: %s", name, type(error).__name__, error)
             logger.debug(traceback.format_exc())
 
@@ -228,8 +237,10 @@ def _job_salud():
     meterlo en `estado_colector.json`."""
     from . import health
     from .webpublish import publicar_marcador, repo_path
-    block = health.compute()
+    block = health.compute(last_ok=LAST_OK, last_error=LAST_ERROR)
     health.write(block)
+    for line in health.annotations(block):      # salen en la portada del run
+        print(line)
     resumen = f"salud {block['nivel']}"
     if repo_path() is None:
         return resumen + " (sin repo de datos: no se publica)"
@@ -337,10 +348,40 @@ def _job_aerosol():
 
 def _job_aemet():
     from .workers import fetch_aemet
-    from datetime import date, timedelta
-    # Only the recent days: the historical backfill is a one-off, not a job.
-    start = date.today() - timedelta(days=7)
-    return fetch_aemet.run(NERPIO, start=start)
+    # `stop_on_error`: si falla la primera ventana y entra la segunda, el ultimo
+    # dia archivado saltaria por encima del hueco y nadie volveria a pedirlo.
+    return fetch_aemet.run(NERPIO, start=_aemet_start(datetime.now(timezone.utc).date()),
+                           stop_on_error=True)
+
+
+# Medio anio: una o dos peticiones (`fetch_aemet._chunks`).
+AEMET_MAX_GAP = timedelta(days=180)
+
+
+def _aemet_start(today: date, root=None) -> date:
+    """Una semana, o desde el ultimo dia archivado si el hueco es mayor.
+
+    AEMET sirve los dias pasados, asi que un corte se puede rellenar entero.
+    Con siete dias fijos, los 18 que lleva caducada la clave (desde el
+    05-12-2026) se habrian quedado sin pedir al renovarla.
+
+    Lee solo sus ficheros (0,06 s). `queries.connect` monta todas las vistas y
+    son ~10 s, que con AEMET fallando se pagarian en cada pasada.
+    """
+    import duckdb
+    from .archive import DATA_ROOT
+    from .workers.fetch_aemet import DEFAULT_STATION
+    week = today - timedelta(days=7)
+    folder = Path(root or DATA_ROOT) / "daily_observations"
+    if not any(folder.rglob("*.parquet")):
+        return week
+    with duckdb.connect() as con:
+        last = con.execute(
+            f"SELECT max(date) FROM read_parquet('{folder.as_posix()}/**/*.parquet', "
+            "union_by_name=true) WHERE station_id = ?", [DEFAULT_STATION]).fetchone()[0]
+    if last is None:
+        return week
+    return max(min(week, last + timedelta(days=1)), today - AEMET_MAX_GAP)
 
 
 def _job_tess():
@@ -362,11 +403,16 @@ def _job_tess():
 
 
 # Credentials that expire. A key that dies silently takes a source with it,
-# so the collector warns well before, every day, until it is renewed.
+# so the collector warns well before, every day, until it is renewed. The log of
+# a green run is read by nobody (13 warnings from 21-11 to 05-12-2026, then 18
+# days without AEMET), so `health.credential_block` judges these dates too.
 CREDENTIAL_DEADLINES = {
     "AEMET_API_KEY": date(2026, 12, 5),
 }
 WARN_DAYS_BEFORE = 14
+# La clave que usa el colector es el secreto de GitHub; `.env` solo sirve a este PC.
+RENEWAL_STEPS = ("Pasos en docs/aprendizaje_continuo.md, «Renovar la clave de AEMET»: el "
+                 "secreto de GitHub Actions y su fecha en scheduler.CREDENTIAL_DEADLINES")
 
 
 def _job_credentials():
@@ -375,12 +421,10 @@ def _job_credentials():
     for name, expiry in CREDENTIAL_DEADLINES.items():
         remaining = (expiry - today).days
         if remaining < 0:
-            logger.error("CADUCADA: %s vencio el %s. Renovar y actualizar .env",
-                         name, expiry)
+            logger.error("CADUCADA: %s vencio el %s. %s", name, expiry, RENEWAL_STEPS)
         elif remaining <= WARN_DAYS_BEFORE:
-            logger.warning("AVISO: %s caduca el %s (quedan %d dias). "
-                           "Renovar en opendata.aemet.es y actualizar .env",
-                           name, expiry, remaining)
+            logger.warning("AVISO: %s caduca el %s (quedan %d dias). %s",
+                           name, expiry, remaining, RENEWAL_STEPS)
         else:
             logger.info("credenciales   ok   %s vence en %d dias", name, remaining)
     return len(CREDENTIAL_DEADLINES)
