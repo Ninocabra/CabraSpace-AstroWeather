@@ -183,6 +183,20 @@ def _sensor_verdict(status: dict, sensor_id: str) -> bool | None:
     return None
 
 
+def _clear_flag(status: dict, sensor_id: str, log_verdict: bool | None) -> bool | None:
+    """Lo que dice ESE sensor; el log de seguridad, solo si el sensor no dice nada.
+
+    Hasta el 23-12-2026 esto era `_sensor_verdict(...) or verdict`, y `False or x`
+    es `x`: cada "nublado" del sensor se cambiaba por lo que dijera el log, que
+    casi siempre calla (la lectura se guardaba nula, o sea que no contaba) y a
+    veces decia despejado (se guardaba al reves). La verdad del CloudWatcher se
+    quedaba sin sus nublados. Cifras y correccion del historico:
+    `tools/rehacer_sensores.py` y CHANGELOG del 23-12-2026.
+    """
+    own = _sensor_verdict(status, sensor_id)
+    return log_verdict if own is None else own
+
+
 def _sky_verdict(safety_log: list[dict]) -> bool | None:
     """The observatory's own latest Clear/Cloudy call, if it published one."""
     for entry in safety_log:
@@ -199,7 +213,7 @@ def to_rows(parsed: dict, site: Site, retrieved_at: datetime) -> list[dict]:
     verdict = _sky_verdict(parsed["safety_log"])
 
     for sensor in parsed["cloudwatchers"]:
-        if not is_fresh(sensor["t_utc"]):
+        if not is_fresh(sensor["t_utc"], now=retrieved_at):
             continue                      # frozen units sit next to live ones
         rows.append({
             "site_id": site.site_id,
@@ -215,7 +229,7 @@ def to_rows(parsed: dict, site: Site, retrieved_at: datetime) -> list[dict]:
             # pero quien promedie `t2m` sin filtrar por instrument_type mezcla
             # dos aparatos distintos.
             "t2m": sensor["ambient"],
-            "clear_flag": _sensor_verdict(parsed["status"], sensor["id"]) or verdict,
+            "clear_flag": _clear_flag(parsed["status"], sensor["id"], verdict),
             "instrument_type": "CloudWatcher",
             "instrument_id": sensor["id"],
             "source": "astrocamp_cloudwatcher",
@@ -223,7 +237,7 @@ def to_rows(parsed: dict, site: Site, retrieved_at: datetime) -> list[dict]:
         })
 
     for station in parsed["meteo"]:
-        if not is_fresh(station["t_utc"]):
+        if not is_fresh(station["t_utc"], now=retrieved_at):
             continue
         rows.append({
             "site_id": site.site_id,

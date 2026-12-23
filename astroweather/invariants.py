@@ -54,16 +54,21 @@ def check_eps_members(series_names: Iterable[str], *, variable: str) -> None:
         )
 
 
-def is_fresh(timestamp: datetime | None, *, max_age: timedelta = SENSOR_MAX_AGE) -> bool:
+def is_fresh(timestamp: datetime | None, *, max_age: timedelta = SENSOR_MAX_AGE,
+             now: datetime | None = None) -> bool:
     """Sensor readings are selected by freshness, never by table position.
 
     cloud.html mixes live sensors with ones frozen since 2025.
+
+    `now` is the instant the reading is judged against. Anyone turning a stored
+    page into rows must pass the retrieval time: against the wall clock, every
+    archived page is stale and re-reading the raw yields nothing.
     """
     if timestamp is None:
         return False
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - timestamp <= max_age
+    return (now or datetime.now(timezone.utc)) - timestamp <= max_age
 
 
 def is_plausible_sky_mag(value: float | None) -> bool:
