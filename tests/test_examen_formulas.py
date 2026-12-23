@@ -621,6 +621,9 @@ def test_el_aviso_llega_al_marcador_y_al_nivel_general(tmp_path, monkeypatch):
     monkeypatch.setattr(health, "sensor_block", lambda *a: good)
     monkeypatch.setattr(health, "allsky_cut_block", lambda *a: good)
     monkeypatch.setattr(health, "decision_block", lambda *a: good)
+    # De `mejora/9-mantenimiento`: mientras no se junte con esta rama, no existen.
+    monkeypatch.setattr(health, "source_block", lambda *a, **k: good, raising=False)
+    monkeypatch.setattr(health, "credential_block", lambda *a, **k: good, raising=False)
     now = dt.datetime.combine(FIRST + dt.timedelta(days=60), dt.time(10, 30), UTC)
     _store_scores(tmp_path, _scores(60))
     refit = {**_refit(now), "site_id": "nerpio"}
