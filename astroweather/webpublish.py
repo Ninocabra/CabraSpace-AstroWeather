@@ -131,6 +131,10 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
     sensores, no la prevision. Poner la hora de ahora encima de un modelo de
     hace cinco horas seria decir que es reciente cuando no lo es. Cada bloque
     lleva su propia marca y la pagina las lee por separado.
+
+    Y, de noche, `noche_en_curso`: esa misma prevision corregida con el techo que
+    se acaba de leer (`nowcast`). `null` fuera de la noche; si el calculo falla,
+    la clave NO ESTA y el fallo queda en el log, pero los sensores salen igual.
     """
     repo = repo or repo_path()
     if repo is None:
@@ -143,6 +147,12 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
         "leido_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "sensores": _sensores(site, root),
     }
+    try:
+        from . import nowcast
+        contenido[nowcast.BLOCK] = nowcast.tonight_block(
+            contenido["sensores"], data_repo=repo, root=root, site=site)
+    except Exception:  # noqa: BLE001 -- un extra no puede dejar la web sin sensores
+        logger.exception("noche en curso sin calcular: ahora.json sale sin ella")
     contenido, texto = _volcar(contenido, indent=1)
     destino = repo / FICHERO_AHORA
     if destino.exists():
@@ -152,7 +162,10 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
             previo = None
         # Mismo criterio que con la noche: se compara SIN la hora de lectura,
         # o el historial seria un latido diciendo lo mismo 48 veces al dia.
-        if previo is not None and previo.get("sensores") == contenido["sensores"]:
+        # La noche en curso cuenta: con los mismos sensores, si se ha publicado
+        # otra prevision o ha pasado una hora, lo que queda de noche es otro.
+        if previo is not None and all(previo.get(k) == contenido.get(k)
+                                      for k in ("sensores", "noche_en_curso")):
             return None
 
     if not commit_file(repo, FICHERO_AHORA, texto, f"Sensores de {contenido['leido_utc']}"):
