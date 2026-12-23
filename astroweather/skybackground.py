@@ -232,30 +232,32 @@ def fit_floor_series(root=None, paso_dias: int = 120,
     if len(limpios) < FLOOR_MIN_HORAS:
         return {"medido": False, "n": len(limpios), "porque": "muy pocas horas limpias"}
 
-    predicciones = predict([t for t, _ in limpios], NERPIO, root=root)
-    residuos = [(t, p.predicted_mag - m)
-                for (t, m), p in zip(limpios, predicciones)
+    momentos = [t for t, _ in limpios]
+    residuos = [(t, p.predicted_mag - m, float(suelo))
+                for (t, m), p, suelo in zip(limpios, predict(momentos, NERPIO, root=root),
+                                            epoch_floor(momentos, root))
                 if p.is_night and p.is_trustworthy]
 
     inicio, final = residuos[0][0], residuos[-1][0]
     media_ventana = timedelta(days=ventana_dias / 2)
     serie, centro = [], inicio + media_ventana
     while centro - media_ventana <= final:
-        dentro = [d for t, d in residuos
+        dentro = [(d, suelo) for t, d, suelo in residuos
                   if abs((t - centro).total_seconds()) <= media_ventana.total_seconds()]
         if len(dentro) >= FLOOR_MIN_HORAS:
             # Misma cuenta que `fit_epoch_floor`: el desplazamiento del modelo
             # con el suelo es 1:1, asi que restar el sesgo es exacto. Y el
-            # suelo de partida es EL QUE USO EL MODELO en esa ventana, no el
-            # de hoy: asi la medida es iterativa y converge -- la primera
-            # pasada parte del numero unico, la siguiente ya parte de la serie
-            # y solo corrige lo que quede. Restar siempre el actual haria que
-            # cada pasada volviera a aplicar la misma correccion.
-            usado = float(epoch_floor(centro, root))
+            # suelo de partida es EL QUE USO EL MODELO en esas horas, su media:
+            # ni el de hoy ni el del CENTRO de la ventana. En los extremos casi
+            # todas las horas caen a un lado del centro, y con el suyo cada
+            # repeticion movia la serie (el ultimo punto, de 22,10 a 21,94 en
+            # ocho). Con la media, repetir la medida da lo mismo.
+            sesgo = sum(d for d, _ in dentro) / len(dentro)
+            usado = sum(suelo for _, suelo in dentro) / len(dentro)
             serie.append({
                 "centro": centro.isoformat(timespec="seconds"),
-                "suelo": round(usado - sum(dentro) / len(dentro), 3),
-                "sesgo": round(sum(dentro) / len(dentro), 3),
+                "suelo": round(usado - sesgo, 3),
+                "sesgo": round(sesgo, 3),
                 "n": len(dentro),
             })
         centro += timedelta(days=paso_dias)

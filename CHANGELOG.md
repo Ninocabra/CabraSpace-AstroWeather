@@ -33,6 +33,10 @@ primeros casi no cambiaba, pero si el veredicto: el 23-12, con Luna llena, «rec
 salido en 0 objetos o en 13, segun el dia del ciclo, y con el arreglo en 6. No tocaba la
 probabilidad de abrir ni la verdad de nubes, que leen la serie.
 
+**La misma trampa en la serie** (la vio la revision externa): `fit_floor_series` restaba al suelo del
+centro de la ventana, y repetirla movia el ultimo punto de 22,10 a 21,94 en ocho vueltas. Con la
+media de los suelos usados, 0,000. Solo se ha lanzado una vez, a mano: la serie guardada no cambia.
+
 De paso, `fit_epoch_floor`, `fit_floor_series` y `photometer_bias` leen el suelo del archivo que
 se les pasa (`root`) y no el de `data/`. Tests: `tests/test_suelo_del_cielo.py`.
 

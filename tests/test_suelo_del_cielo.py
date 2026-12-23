@@ -75,6 +75,16 @@ def test_medir_diez_dias_lo_mismo_da_diez_veces_lo_mismo(site):
     assert _read(site)["serie"] == SERIES, "el ajuste diario no toca la deriva"
 
 
+def test_llamado_como_en_produccion_no_se_acumula(site, monkeypatch):
+    """Sin `root`, sobre `data/`: es como lo lanza el colector y donde se veia el fallo.
+    Con otro `root`, el codigo de antes acertaba de rebote (leia de un sitio y escribia
+    en otro), asi que las pruebas de abajo solas no lo habrian visto."""
+    monkeypatch.setattr(archive, "DATA_ROOT", site)
+    _forget()
+    floors = [skybackground.fit_epoch_floor()["suelo"] for _ in range(10)]
+    assert floors == [EXPECTED] * 10 and len(set(floors)) == 1
+
+
 @pytest.mark.parametrize("yesterday", [21.73, 22.006, 22.49, 22.524, None])
 def test_da_igual_lo_que_se_escribiera_ayer(site, yesterday):
     """22,524 es el ultimo valor antes de una de las caidas: al leerlo se rechaza."""
@@ -111,6 +121,18 @@ def test_la_serie_se_mide_con_el_suelo_de_su_archivo(site):
     # Dentro de +-200 dias de noviembre, la serie vale 22,056 menos lo que baja hacia 2019.
     assert all(21.95 < p["suelo"] < 22.10 for p in out["serie"])
     assert _read(site)["suelo"] == 22.006
+
+
+def test_repetir_la_serie_no_la_mueve(site, monkeypatch):
+    """Con el suelo subiendo y todas las horas antes del centro de la ventana."""
+    _write(site, suelo=22.0, serie=[{"centro": "2026-10-01T00:00:00+00:00", "suelo": 21.8},
+                                    {"centro": "2026-12-20T00:00:00+00:00", "suelo": 22.1}])
+    _photometer(monkeypatch, [(p.t_utc, p.predicted_mag + DARKER) for p in predict(HOURS, root=site)])
+    runs = [[p["suelo"] for p in skybackground.fit_floor_series(root=site, ventana_dias=400,
+                                                                paso_dias=30)["serie"]] for _ in range(4)]
+    assert len(runs[0]) >= 1 and all(21.85 < v < 22.10 for v in runs[0])
+    for again in runs[1:]:
+        assert again == pytest.approx(runs[0], abs=0.0015)
 
 
 def test_el_sesgo_del_fotometro_tambien_usa_el_suelo_de_su_archivo(site):
