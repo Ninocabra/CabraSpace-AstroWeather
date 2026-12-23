@@ -32,12 +32,16 @@ un dato, el bloque lo dice en `motivo` y no corrige: nunca pone un valor de repu
 
 ### Cuándo no se corrige
 
+**Si la página viene sin techos** se usa la última fila del archivo, con la misma regla que una lectura en vivo: su
+cuenta decide si es «abierto» o «parcial» (1 de 18 no es abierto), su hora decide si es vieja, y el «Safe/Unsafe» de la
+página solo se cruza con ella si las separan 5 minutos o menos. Si no consta cuántos había abiertos, `sin_lectura`.
+
 | `motivo` | Cuándo |
 |---|---|
 | `aun_no_abren` | techo cerrado antes de ocaso + 30 min |
 | `lectura_vieja` | más de 90 min, o página congelada (la estación y los detectores parados; no ha pasado nunca de noche en 1.937 paneles) |
 | `sin_lectura` | no hay dato del techo |
-| `sin_seguridad` | hay techo pero falta el «Safe/Unsafe»: no se puede saber si la lectura se contradice |
+| `sin_seguridad` | hay techo pero falta el «Safe/Unsafe», o es de otro momento: no se puede saber si la lectura se contradice |
 | `lectura_contradictoria` | cerrado con el observatorio en «Safe», abierto con «Unsafe», o menos de la mitad de los techos abiertos |
 | `sin_prevision` | nadie ha publicado una previsión para esta noche |
 | `prevision_incompleta` | a la publicada le falta alguna hora de las que quedan, o el dato de su puerta |
@@ -134,7 +138,9 @@ El cierre no lo ve venir (a las 21:31 daba un 93 % para las 22 h): se entera en 
 
 ## 4. El formato, para la web
 
-`ahora.json` gana una clave. `leido_utc` y `sensores` no cambian.
+`ahora.json` gana una clave. `leido_utc` no cambia, ni ninguna clave de `sensores`. Cuando la página viene sin techos,
+`sensores` lleva además `techos_abiertos_archivo` y `techos_total_archivo`: la cuenta de la misma fila del archivo que
+`techos_estado_archivo`, con la hora de `del_archivo.techos`. `techos_abiertos` y `techos_total` siguen a `null`.
 
 | `noche_en_curso` | Qué significa |
 |---|---|
@@ -176,8 +182,9 @@ En los dos últimos casos la web pinta `noche.json`, como hasta ahora. Ejemplo r
 - `corregida: false`: las dos columnas de `horas` son iguales y `motivo` dice por qué (tabla del punto 1).
 - Con `sin_prevision`, `horas` va vacía; con `prevision_incompleta` van las que haya. En los dos casos `ventana` y los
   cuatro totales (`probabilidad_restante…`, `horas_esperadas_restantes…`) son `null`: **no pintarlos como cero**.
-- `observacion.techo`: `"abierto"`, `"cerrado"`, `"parcial"` o `null`. `techos_abiertos` y `techos_total` pueden ser
-  `null` con el techo conocido (la página vino sin techos y se usó el último del archivo).
+- `observacion.techo`: `"abierto"`, `"cerrado"`, `"parcial"` o `null`. Con la página sin techos, la cuenta y
+  `leido_utc` son los de la fila del archivo; `techos_abiertos` y `techos_total` pueden ser `null` si están todos cerrados
+  y la fila no traía cuenta.
 - `horas`: solo las de noche astronómica que quedan, la que está en curso incluida.
 - `ventana`: el tramo seguido más largo con la corregida al 50 % o más; `null` si no hay ninguno.
 - `probabilidad_restante`: la misma cuenta que `probabilidad_de_abrir` (dos horas seguidas), sobre lo que queda.

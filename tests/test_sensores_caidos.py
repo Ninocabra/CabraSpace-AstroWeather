@@ -14,7 +14,8 @@ import datetime as dt
 
 import pytest
 
-from astroweather import webexport
+from astroweather import nowcast, site_now, webexport
+from astroweather.archive import write_canonical
 from astroweather.site import NERPIO
 
 
@@ -41,11 +42,79 @@ def test_sin_respuesta_los_techos_conservan_su_ultimo_estado(sin_sitio, monkeypa
     _archivo(monkeypatch, {"roof_open": (False, cuando)})
     panel = webexport._sensores(NERPIO)
     assert panel["incompleto"] == "sin respuesta"
-    # La CUENTA no se rescata: el archivo guarda un booleano y "0/18" de hace
-    # ocho horas no se puede reconstruir sin inventarselo.
+    # La cuenta de hace ocho horas no se publica como si fuera la de ahora.
     assert panel["techos_total"] is None
     assert panel["techos_estado_archivo"] is False
     assert panel["del_archivo"]["techos"] == cuando.isoformat(timespec="seconds")
+
+
+def _fila_de_techos(root, cuando, abiertos, flags="auto"):
+    """La fila que escribe `scrape_astrocamp.to_rows`, en un archivo de verdad."""
+    fila = {"site_id": NERPIO.site_id, "t_utc": cuando, "roof_open": abiertos > 0,
+            "instrument_type": "RoofStatus", "instrument_id": "astrocamp_roofs",
+            "source": "astrocamp_roofs", "retrieved_at": cuando,
+            "quality_flags": (f"open={abiertos}/18;Internet (1)=Online" if flags == "auto"
+                              else flags)}
+    write_canonical([fila], dataset="measurements", site_id=NERPIO.site_id, root=root)
+    # `queries.connect` pide que haya tambien previsiones, como en el archivo.
+    write_canonical([{"site_id": NERPIO.site_id, "model": "m", "run_utc": cuando,
+                      "valid_utc": cuando, "retrieved_at": cuando}],
+                    dataset="forecasts", site_id=NERPIO.site_id, root=root)
+
+
+@pytest.mark.parametrize("abiertos", [0, 1, 17])
+def test_con_el_estado_del_techo_viaja_su_cuenta_y_no_se_confunde_con_la_viva(
+        sin_sitio, tmp_path, abiertos):
+    """1 de 18 se archiva como `roof_open` = True, igual que 18 de 18: sin la cuenta,
+    quien lea el panel no puede saber si el observatorio esta abierto."""
+    cuando = dt.datetime.now(UTC).replace(microsecond=0) - dt.timedelta(minutes=20)
+    _fila_de_techos(tmp_path, cuando - dt.timedelta(minutes=30), 18)
+    _fila_de_techos(tmp_path, cuando, abiertos)
+    # Otro instrumento, mas reciente y con sus propias marcas: no es de techos.
+    despues = cuando + dt.timedelta(minutes=5)
+    write_canonical([{"site_id": NERPIO.site_id, "t_utc": despues, "t2m": 5.0,
+                      "instrument_type": "WeatherStation", "instrument_id": "otra",
+                      "source": "otra", "retrieved_at": despues, "quality_flags": "recortado"}],
+                    dataset="measurements", site_id=NERPIO.site_id, root=tmp_path)
+    panel = webexport._sensores(NERPIO, tmp_path)
+    assert (panel["techos_abiertos_archivo"], panel["techos_total_archivo"]) == (abiertos, 18)
+    # Lo que la web ya lee, igual que antes.
+    assert panel["techos_estado_archivo"] is (abiertos > 0)
+    assert panel["techos_abiertos"] is None and panel["techos_total"] is None
+    assert dt.datetime.fromisoformat(panel["del_archivo"]["techos"]) == cuando
+
+
+@pytest.mark.parametrize("flags", [None, "", "Internet (1)=Online", "open=19/18", "open=3/0"])
+def test_una_fila_sin_cuenta_no_coge_la_de_otra_hora(sin_sitio, tmp_path, flags):
+    cuando = dt.datetime.now(UTC).replace(microsecond=0) - dt.timedelta(minutes=20)
+    _fila_de_techos(tmp_path, cuando - dt.timedelta(minutes=30), 18)
+    _fila_de_techos(tmp_path, cuando, 1, flags=flags)
+    panel = webexport._sensores(NERPIO, tmp_path)
+    assert panel["techos_estado_archivo"] is True
+    assert "techos_abiertos_archivo" not in panel and "techos_total_archivo" not in panel
+
+
+@pytest.mark.parametrize("abiertos, hace_min, juicio", [
+    (18, 2, (True, None)),
+    (1, 2, (None, "lectura_contradictoria")),
+    (18, 30, (None, "sin_seguridad")),           # el "Safe" es de media hora despues
+])
+def test_la_pagina_sin_techos_de_punta_a_punta(monkeypatch, tmp_path, abiertos, hace_min, juicio):
+    """La fila archivada, `_sensores` con una pagina viva a la que le falta la tabla
+    de techos, y lo que concluye `nowcast`."""
+    ahora = dt.datetime.now(UTC).replace(microsecond=0)
+    cuando = ahora - dt.timedelta(minutes=hace_min)
+    _fila_de_techos(tmp_path, cuando, abiertos)
+    pagina = site_now.summarise({
+        "meteo": [{"t_utc": ahora, "t_out": 5.0}], "roofs": {},
+        "safety_log": [{"t_utc": ahora - dt.timedelta(hours=3),
+                        "message": "Status: Safe.  SunAlt(1) is Night.."}]}, retrieved_at=ahora)
+    monkeypatch.setattr(webexport.site_now, "fetch", lambda site=None: pagina)
+    panel = webexport._sensores(NERPIO, tmp_path)
+    assert panel["estado_seguridad"] == "Safe" and panel["fresco"] is True
+    obs = nowcast.observation_from_panel(panel)
+    assert (obs.read_utc, obs.roofs_open, obs.roofs_total) == (cuando, abiertos, 18)
+    assert nowcast.evidence(obs, ahora, ahora - dt.timedelta(hours=4)) == juicio
 
 
 def test_si_el_sitio_responde_no_se_rescatan_los_techos(monkeypatch):

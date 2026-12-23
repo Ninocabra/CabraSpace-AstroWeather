@@ -75,6 +75,10 @@ Si falta un dato (el techo, el «Safe/Unsafe», la previsión de alguna hora) no
 y lo dice en `motivo`: ningún valor de repuesto.
 Formato, examen y límites: `docs/noche_en_curso_2026-12.md`.
 
+Si la página llega sin techos se usa la última fila del archivo, juzgada como una lectura en
+vivo: con su cuenta (1 de 18 no es «abierto») y sin cruzarla con un «Safe» de más de 5 min
+después. `sensores` gana para eso `techos_abiertos_archivo` y `techos_total_archivo`.
+
 ---
 
 ## 23-12-2026 — Dos sensores mal leidos desde agosto, y M13 refutado
