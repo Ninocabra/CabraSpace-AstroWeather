@@ -22,7 +22,8 @@
 - Batería: **2.043 pasan, 4 saltadas**, sobre `9f138e7`. Después solo cambian un comentario y estos textos.
 - Una pasada entera del colector sobre copias, con el archivo sin corregir y corregido: 0 trabajos fallidos. Publicar no tarda más que con `main` en el mismo PC (396-475 s contra 549 s; en el runner son 127 s).
 - La corrección del histórico, repetida sobre tres versiones del archivo y también con el suelo del cielo del día siguiente: mismo resultado.
-- **No comprobado:** nada en Linux (el cerrojo con `fcntl` de `gitclone.py`), ni una pasada real en Actions.
+- **En Linux (GitHub Actions), 23-12:** 2.055 pasan, 4 saltadas, y el cerrojo con `fcntl` de `gitclone.py`, con procesos de verdad. Rama publica `prueba/linux` (esta misma mas `.github/pruebas` y `pruebas.yml`), con datos inventados y sin secretos: https://github.com/Ninocabra/CabraSpace-AstroWeather/actions/runs/51438997806
+- **No comprobado:** una pasada real del colector en Actions.
 
 ### 4. Lo que se creía y no era
 - «El CloudWatcher lleva caído desde el 18-12»: no. Estaba nublado y con los techos cerrados; el fallo de la mejora 1 tiraba los «nublado». Con el archivo corregido sale al día.
@@ -30,7 +31,7 @@
 - «30 noches bastan para comparar fórmulas»: no. 45 como mínimo.
 
 ### 5. Orden para desplegar
-1. Subir la rama y pasar la batería en Linux (hoy ningún workflow corre con `push`).
+1. ~~Subir la rama y pasar la batería en Linux~~: hecho (`prueba/linux`; se puede borrar al desplegar).
 2. Juntarla en `main` y mirar la primera pasada: `noche_en_curso` en `ahora.json`, 10 filas en `formula_shadow`, 0 trabajos en FALLO.
 3. Corregir el archivo: `tools/rehacer_sensores.py --archivo <archivo> --aplicar`; subir solo si `tools/comprobar_sensores.py` sale con 0. Pasarlo ANTES del push, y repetir todo al día siguiente.
 4. La web, después del motor.
