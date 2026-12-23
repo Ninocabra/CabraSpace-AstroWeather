@@ -263,7 +263,7 @@ POST https://tess.dashboards.stars4all.eu/api/tsdb/query   {datasourceId:2, Infl
 #    Licencia superviviente personal/educativa — revisar antes de uso comercial. Nowcast propio
 #    por advección/optical-flow es tarea nuestra (Fase 3).
 # 13) CelesTrak TLEs; 14) OpenNGC (SurfBr: SOLO galaxias, banda B).
-# 15) AEMET OpenData — VERIFICADO con clave 27-08-2026 (clave caduca 2026-12-05, avisar el 21-11):
+# 15) AEMET OpenData — VERIFICADO con clave 27-08-2026 (dura ~3 meses; renovarla: docs/aprendizaje_continuo.md §3):
 #    · `/observacion/convencional/todas` → horario pero SOLO últimas ~12 h (9776 registros,
 #      variables ta/hr/tpr/pres/prec/vv/dv). NO hay archivo horario histórico → confirmada la
 #      objeción de auditoría: el MOS horario NO se apoya en AEMET (se apoya en TESS, 2019→).
@@ -338,7 +338,7 @@ PROVEEDORES → RAW ARCHIVE → NORMALIZACIÓN → QC → MODELOS FÍSICOS → C
 
 1. ✅ Esquema §4.1 versionado + raw archive. 2. ✅ Workers base con invariantes §3.2: `fetch_ensemble` (**miembros EPS desde la primera ejecución**) y `fetch_forecast` (híbrido 9 km + perfiles 4 modelos). 3. Backfill determinista (Previous Runs). 4. `fetch_tess` (histórico ~7 años → Parquet) + scraper cloud.html. 5. **Pipeline FWHM** (FITS → estrellas → FWHM robusta + excentricidad → plate-solve → cenit/λ → QC → Parquet, con `setup_id`) — cada noche sin él es irrecuperable. 6. Panel de verificación mínimo. 7. Verificaciones pendientes: ✅ AEMET (hecha: sin histórico horario, con estación 7067Y a 11,5 km), credenciales BDRC, campo exacto del CloudWatcher en cloud.html, semántica de capas de nubes por proveedor contra allsky.
 
-**Deuda con fecha: la clave de AEMET caduca el 2026-12-05** — regenerar en opendata.aemet.es; aviso el **2026-11-21**.
+**Deuda con fecha: la clave de AEMET caduca cada tres meses** — la fecha vigente, en `scheduler.CREDENTIAL_DEADLINES`; los pasos, en `docs/aprendizaje_continuo.md`, «Renovar la clave de AEMET».
 
 ## 6.2 Rodajas (cada una con ficha de fuente + backup probado apagando la primaria + lane visual + enchufe al aprendizaje + tests; DoD: pintado con datos reales + backup demostrado + verificación en el panel)
 
