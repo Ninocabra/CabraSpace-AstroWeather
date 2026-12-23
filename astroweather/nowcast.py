@@ -94,6 +94,8 @@ MAX_AGE = dt.timedelta(minutes=90)
 CLOCK_SLACK = dt.timedelta(minutes=5)
 # Para el logit: una p publicada de 0,000 o 1,000 es un redondeo, no certeza.
 P_FLOOR = 0.005
+# Los pasos que tienen los modelos. Cualquier otro (2 h) es una prevision con huecos.
+FORECAST_STEPS_H = (1.0, 3.0, 6.0)
 WINDOW_THRESHOLD = 0.5          # el mismo corte que el veredicto (`webexport.UMBRAL_ABRIR`)
 
 
@@ -264,17 +266,29 @@ def night_slots_left(now: dt.datetime, dusk: dt.datetime, dawn: dt.datetime) -> 
                              "limits": None} for k in range(count)], now, dusk, dawn)
 
 
-def forecast_gap(left: list[dict], now: dt.datetime, dusk: dt.datetime,
+def forecast_gap(hours: list[dict], now: dt.datetime, dusk: dt.datetime,
                  dawn: dt.datetime) -> str | None:
     """Que le falta a lo publicado para lo que queda de noche; None si nada. Una
-    hora sin el dato de su puerta tampoco vale: no se sabe si se puede subir."""
-    if not left:
+    hora sin el dato de su puerta tampoco vale: no se sabe si se puede subir.
+
+    El paso sale de TODAS las horas publicadas, tambien las que vienen sin
+    probabilidad: sacado de las que quedan, una de cada dos pareceria una prevision
+    completa cada 2 h."""
+    stamps = sorted({h["t"] for h in hours})
+    step_h = min(((b - a).total_seconds() / 3600 for a, b in zip(stamps, stamps[1:])),
+                 default=1.0)
+    step = dt.timedelta(hours=step_h if step_h in FORECAST_STEPS_H else 1.0)
+    slots = night_slots_left(now, dusk, dawn)
+
+    def covered(by):
+        return [any(h["t"] <= slot["t"] < h["t"] + step for h in by) for slot in slots]
+
+    published = [h for h in hours if h["p"] is not None]
+    if slots and not any(covered(published)):
         return "sin_prevision"
-    known = [h for h in left if h["safe"] is not None]
-    if all(any(h["t"] <= slot["t"] < h["slot_end"] for h in known)
-           for slot in night_slots_left(now, dusk, dawn)):
-        return None
-    return "prevision_incompleta"
+    if not all(covered([h for h in published if h["safe"] is not None])):
+        return "prevision_incompleta"
+    return None
 
 
 def correct_hours(hours: list[dict], obs: Observation, now: dt.datetime, *,
@@ -284,7 +298,7 @@ def correct_hours(hours: list[dict], obs: Observation, now: dt.datetime, *,
     conto, por que. Es la funcion que usan la publicacion y el retroanalisis."""
     left = remaining_hours(hours, now, dusk, dawn)
     is_open, reason = evidence(obs, now, sunset)
-    gap = forecast_gap(left, now, dusk, dawn)
+    gap = forecast_gap(hours, now, dusk, dawn)
     if gap:
         is_open, reason = None, gap
     for h in left:
@@ -400,10 +414,10 @@ _GATE = {"lluvia": ("lluvia", "rain"), "viento": ("viento", "wind"),
 _GAP = {
     "sin_prevision": ("No hay previsión publicada para lo que queda de noche.",
                       "No forecast has been published for the rest of the night."),
-    "prevision_incompleta": ("A la previsión publicada le faltan horas de esta noche: "
-                             "sale tal cual, sin corregir.",
-                             "The published forecast is missing some hours of tonight: "
-                             "shown as it is, uncorrected."),
+    "prevision_incompleta": ("A la previsión publicada le faltan datos de alguna de las horas "
+                             "que quedan: sale tal cual, sin corregir.",
+                             "The published forecast is missing data for some of the remaining "
+                             "hours: shown as it is, uncorrected."),
 }
 
 
@@ -503,13 +517,12 @@ def build_block(published: tuple, obs: Observation, now: dt.datetime, frame,
     None: hechos con las horas que hay parecerian los de la noche entera."""
     from .gates import opening_probability
     generated, hours = published
-    slots = night_slots_left(now, frame.dusk_astronomical, frame.dawn_astronomical)
-    if not slots:
-        return None
     left, is_open, reason = correct_hours(
         hours, obs, now, sunset=frame.sunset, dusk=frame.dusk_astronomical,
         dawn=frame.dawn_astronomical, params=params)
     complete = reason not in _GAP
+    if complete and not left:
+        return None
     for h in left:          # se redondea UNA vez: horas, ventana y texto, la misma cifra
         h["p"], h["q"] = round(h["p"], 3), round(h["q"], 3)
     window = longest_window(left) if complete else None
@@ -549,7 +562,9 @@ def build_block(published: tuple, obs: Observation, now: dt.datetime, frame,
         "probabilidad_restante_publicada": night_probability("p"),
         "horas_esperadas_restantes": expected_hours("q"),
         "horas_esperadas_restantes_publicadas": expected_hours("p"),
-        "horas_oscuras_restantes": round(sum(h["left_h"] for h in slots), 1),
+        "horas_oscuras_restantes": round(sum(h["left_h"] for h in (
+            left if complete else night_slots_left(now, frame.dusk_astronomical,
+                                                   frame.dawn_astronomical))), 1),
         "texto": es,
         "texto_en": en,
         "version": VERSION,
@@ -625,17 +640,14 @@ def roof_readings(root: Path) -> list[tuple[dt.datetime, int, int]]:
 def safety_history(root: Path) -> dict[dt.datetime, bool]:
     """El "Safe/Unsafe" que decia cada pagina archivada. No esta en
     `measurements`, asi que sale de los .tar.xz de `raw/` (~8 s, 3.500 paginas).
-    La clave es la hora del raspado, la misma `retrieved_at` del techo. Sin
-    paginas revienta: devolver {} dejaria el ajuste y el examen sin lecturas."""
+    La clave es la hora del raspado, la misma `retrieved_at` del techo. Si no
+    sale ni uno revienta: devolver {} dejaria el ajuste y el examen sin lecturas."""
     import tarfile
     from .site_now import _safety_status
     from .workers.scrape_astrocamp import parse
     out = {}
     base = Path(root) / "raw" / f"site={NERPIO.site_id}" / "source=astrocamp_cloudhtml"
-    bundles = sorted(base.rglob("*.tar.xz")) if base.is_dir() else []
-    if not bundles:
-        raise FileNotFoundError(f"sin paginas de AstroCamp en {base}: no hay Safe/Unsafe")
-    for bundle in bundles:
+    for bundle in sorted(base.rglob("*.tar.xz")) if base.is_dir() else ():
         with tarfile.open(bundle) as tar:
             for member in tar.getmembers():
                 stamp = re.match(r"(\d{8}T\d{6})Z_", member.name)
@@ -646,6 +658,8 @@ def safety_history(root: Path) -> dict[dt.datetime, bool]:
                 if status:
                     when = dt.datetime.strptime(stamp[1], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
                     out[when] = status == "Safe"
+    if not out:
+        raise ValueError(f"ningun Safe/Unsafe en las paginas de AstroCamp de {base}")
     return out
 
 
@@ -731,7 +745,7 @@ def training_pairs(passes: list[Pass], frames: dict) -> list[tuple]:
             slot = int(t.timestamp() // 1800)
             hour = by_hour.get(t.replace(minute=0, second=0, microsecond=0))
             if (lead > FIT_MAX_LEAD_H or slot in used or hour is None or hour["p"] is None
-                    or hour["safe"] is False):
+                    or hour["safe"] is not True):
                 continue
             used.add(slot)
             pairs.append((one.night, hour["p"], lead, is_open, opened))

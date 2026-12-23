@@ -10,8 +10,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
-import math
 import subprocess
+import tarfile
 
 import numpy as np
 import pytest
@@ -220,6 +220,10 @@ TOTALS = ("probabilidad_restante", "probabilidad_restante_publicada", "horas_esp
     lambda hours: hours[10].update(p_utilizable="alta"),
     lambda hours: hours[10].pop("seguro_para_abrir"),            # sin saber si hay puerta
     lambda hours: hours[10].update(t_utc="ayer"),
+    # Una hora de cada dos no es una prevision cada 2 h, falten o vengan vacias.
+    lambda hours: hours.__delitem__(slice(0, None, 2)),
+    lambda hours: [h.update(p_utilizable=None) for h in hours[::2]],
+    lambda hours: [h.update(p_utilizable=None) for i, h in enumerate(hours) if i % 3],
 ])
 def test_si_a_la_prevision_le_falta_una_hora_se_dice_y_no_se_corrige(tmp_path, break_it):
     entry = _entry(NIGHT, 0.6)
@@ -230,7 +234,24 @@ def test_si_a_la_prevision_le_falta_una_hora_se_dice_y_no_se_corrige(tmp_path, b
     assert b["horas"] and all(h["p_corregida"] == h["p_publicada"] for h in b["horas"])
     assert [b[k] for k in TOTALS] == [None] * 5
     assert b["horas_oscuras_restantes"] == 7.6           # de la efemeride, no de lo que vino
-    assert "le faltan horas" in b["texto"] and "missing some hours" in b["texto_en"]
+    assert "le faltan datos" in b["texto"] and "is missing data" in b["texto_en"]
+
+
+def test_una_prevision_cada_tres_horas_no_es_una_con_huecos():
+    """Noche de 19:35 a 04:25: la casilla de las 03 a las 06 no cuenta (su punto
+    medio ya es de dia) aunque la de las 03 a las 04 si seria de noche."""
+    frame = ephem.Night(**{**vars(_frame()), "dusk_astronomical": _t(5, 19, 35),
+                           "dawn_astronomical": _t(6, 4, 25)})
+    hours = [{"t": _t(5, 18) + dt.timedelta(hours=3 * k), "p": 0.6, "safe": True, "limits": ""}
+             for k in range(5)]
+
+    def make(now, hours=hours):
+        return N.build_block((now, hours), N.Observation(now, "abierto", 18, 18, True), now, frame)
+    b = make(_t(5, 22))
+    assert b["corregida"] is True and list(_hours(b)) == ["21:00", "00:00"]
+    assert b["horas_oscuras_restantes"] == 5.0
+    assert make(_t(6, 3, 5)) is None                                    # se acabo, no "falta"
+    assert make(_t(5, 22), hours[:2] + hours[3:])["motivo"] == "prevision_incompleta"
 
 
 def test_una_hora_que_ya_paso_o_de_dia_puede_faltar(tmp_path):
@@ -242,15 +263,21 @@ def test_una_hora_que_ya_paso_o_de_dia_puede_faltar(tmp_path):
     assert b["corregida"] is True and len(b["horas"]) == 8
 
 
-def test_sin_paginas_archivadas_no_se_ajusta_en_silencio(tmp_path):
-    with pytest.raises(FileNotFoundError, match="Safe/Unsafe"):
+def test_sin_seguridad_archivada_no_se_ajusta_en_silencio(tmp_path):
+    with pytest.raises(ValueError, match="ningun Safe/Unsafe"):
+        N.refit(tmp_path)
+    # Lo mismo con paquetes que ya no traen paginas legibles.
+    folder = tmp_path / "raw" / f"site={N.NERPIO.site_id}" / "source=astrocamp_cloudhtml"
+    folder.mkdir(parents=True)
+    tarfile.open(folder / "20261205.tar.xz", "w:xz").close()
+    with pytest.raises(ValueError, match="ningun Safe/Unsafe"):
         N.safety_history(tmp_path)
 
 
-def test_las_lecturas_sin_seguridad_no_entran_en_el_ajuste():
+def test_ni_lecturas_sin_seguridad_ni_horas_sin_puerta_entran_en_el_ajuste():
     now = _t(5, 20)
-    hours = [{"t": _t(5, h), "p": 0.6, "safe": True, "limits": ""} for h in (20, 21)]
-    for safe, pairs in ((True, 1), (None, 0)):
+    for safe, gate, pairs in ((True, True, 1), (None, True, 0), (True, None, 0)):
+        hours = [{"t": _t(5, h), "p": 0.6, "safe": gate, "limits": ""} for h in (20, 21)]
         one = N.Pass(NIGHT, now, N.Observation(now, "abierto", 18, 18, safe), now, hours,
                      [(_t(5, 21, 5), True)])
         assert len(N.training_pairs([one], {NIGHT: _frame()})) == pairs
@@ -412,10 +439,14 @@ def test_la_ventana_es_el_tramo_mas_largo_y_no_salta_huecos():
     assert N.longest_window([slot(20, .49)]) is None
 
 
+def test_el_porcentaje_redondea_como_el_navegador():
+    """`Math.round` sube el medio punto; `round` de Python lo manda al par."""
+    assert [N._percent(p) for p in (0.125, 0.145, 0.174, 0.175, 0.995)] == [13, 14, 17, 18, 100]
+
+
 def test_textos_en_los_dos_idiomas_con_la_hora_de_nerpio(block):
     b = block(_t(5, 22, 1), _panel(_t(5, 22), 0), p=0.7)
-    # Como lo redondea el navegador: 0,175 es 18 %, en el texto y en la web.
-    q = math.floor(b["horas"][1]["p_corregida"] * 100 + 0.5)
+    q = N._percent(b["horas"][1]["p_corregida"])
     assert b["texto"].startswith("Techo cerrado a las 23:00. De 00:00 a 01:00, "
                                  f"{q} % de probabilidad de que esté abierto "
                                  "(la previsión decía 70 %).")
