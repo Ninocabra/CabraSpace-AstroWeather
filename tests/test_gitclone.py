@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from astroweather import archivepush, gitclone, webpublish
+from astroweather import archive, archivepush, gitclone, nightscore, scheduler, webpublish
 
 FILES = ("noche.json", "ahora.json", "nubes.json", "marcador.json", "notas.txt", "otro.txt")
 
@@ -110,27 +110,341 @@ each_publisher = pytest.mark.parametrize("file", PUBLISHERS)
 
 # --- los cuatro publicadores -------------------------------------------------
 
+def unpushed(repo):
+    """Los commits de este clon que el remoto no tiene, del mas nuevo al mas viejo."""
+    git(repo, "fetch")
+    return git(repo, "log", "--format=%s", "@{upstream}..HEAD").splitlines()
+
+
+def remote_file(clones, file):
+    return git(clones["other"].parent / "remote.git", "show", f"main:{file}")
+
+
 @each_publisher
-def test_a_clash_is_undone_not_pushed_and_said(clones, monkeypatch, file):
+def test_if_another_machine_published_it_meanwhile_nothing_goes_up(clones, monkeypatch, file):
+    """El choque de verdad. Falla y se dice; el reintento ya se compara con lo de
+    la otra, y sale. Con el commit en el clon, chocaban todos los trabajos detras."""
     mine = clones["mine"]
     theirs = push_from_other(clones, file)
     leave_unsaved_work(mine)
     before = snapshot(mine)
 
-    with pytest.raises(gitclone.PullFailed, match=f"choca con lo de arriba en {file}.*queda como estaba"):
+    with pytest.raises(gitclone.PullFailed, match=f"choca con lo de arriba en {file}"):
         PUBLISHERS[file](mine, monkeypatch)
 
     after = snapshot(mine)
     assert after["a medias"] is False and after["rama"] == "refs/heads/main"
-    # El commit propio sigue ahi, encima de donde estaba, y SOLO con lo publicado.
-    assert git(mine, "rev-parse", "HEAD~1") == before["head"]
-    assert git(mine, "show", "--name-only", "--format=", "HEAD") == file
-    assert (mine / file).read_bytes() != before["disco"][file]
-    # Y lo que habia sin guardar, igual.
-    assert after["status"] == before["status"] and after["stash"] == ""
+    assert unpushed(mine) == [] and remote_head(clones) == theirs
+    assert after["stash"] == ""
     assert {k: v for k, v in after["disco"].items() if k != file} == \
            {k: v for k, v in before["disco"].items() if k != file}
-    assert remote_head(clones) == theirs
+
+    assert PUBLISHERS[file](mine, monkeypatch)
+    assert git(mine, "rev-parse", "HEAD~1") == theirs
+    assert remote_head(clones) == git(mine, "rev-parse", "HEAD")
+
+
+def reject_pushes(clones, reject=True):
+    """El remoto dice que no DE VERDAD, con un gancho suyo."""
+    hook = clones["mine"].parent / "remote.git" / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    if reject:
+        hook.write_bytes(b"#!/bin/sh\necho hoy no >&2\nexit 1\n")
+        hook.chmod(0o755)
+    else:
+        hook.unlink()
+
+
+NEXT = {"noche.json": "marcador.json", "ahora.json": "nubes.json",
+        "nubes.json": "ahora.json", "marcador.json": "noche.json"}
+
+
+@each_publisher
+def test_a_rejected_push_leaves_no_commit_behind(clones, monkeypatch, file):
+    """Se quedaba en el clon y lo subia el trabajo siguiente, sin que nadie lo
+    anotara; el reintento veia lo mismo y callaba."""
+    mine = clones["mine"]
+    leave_unsaved_work(mine)
+    before = snapshot(mine)
+    reject_pushes(clones)
+    for _ in range(2):          # la segunda tampoco puede decir «sin cambios»
+        with pytest.raises(RuntimeError, match="sin subir.*(\n.*)*hoy no"):
+            PUBLISHERS[file](mine, monkeypatch)
+        assert snapshot(mine) == before
+
+    reject_pushes(clones, False)
+    assert PUBLISHERS[NEXT[file]](mine, monkeypatch)
+    assert git(mine, "log", "--name-only", "--format=", f"{before['head']}..HEAD") == NEXT[file]
+    assert remote_head(clones) == git(mine, "rev-parse", "HEAD")
+    assert remote_file(clones, file) == '{"v": "base"}'
+
+    assert PUBLISHERS[file](mine, monkeypatch)
+    assert remote_file(clones, file) != '{"v": "base"}'
+
+
+def test_a_rejected_push_keeps_the_commits_of_others(clones, monkeypatch):
+    """Uno ajeno sin subir y arriba algo nuevo: se pone encima, y sigue ahi."""
+    mine = clones["mine"]
+    commit_mine(clones, "notas.txt")
+    theirs = push_from_other(clones, "otro.txt")
+    (mine / "suelto.txt").write_text("sin seguir\n")
+    (mine / "nubes.json").write_text("sin guardar\n")
+    before = snapshot(mine)
+    reject_pushes(clones)
+
+    with pytest.raises(RuntimeError, match="hoy no"):
+        PUBLISHERS["noche.json"](mine, monkeypatch)
+    after = snapshot(mine)
+    assert unpushed(mine) == ["mio: notas.txt"]
+    assert git(mine, "rev-parse", "HEAD~1") == theirs
+    assert after["status"] == before["status"] and after["stash"] == ""
+    assert {k: v for k, v in after["disco"].items() if k != "otro.txt"} == \
+           {k: v for k, v in before["disco"].items() if k != "otro.txt"}
+
+
+def test_a_commit_made_during_the_push_is_not_taken_away(clones, monkeypatch):
+    """Alguien commitea aqui encima mientras se empuja: quitar el nuestro seria
+    quitarle el suyo. Se dice y no se toca."""
+    mine = clones["mine"]
+    reject_pushes(clones)
+    real = webpublish._git
+
+    def meanwhile(repo, *args):
+        if args[0] == "push":
+            git(mine, "commit", "-q", "--allow-empty", "-m", "de otra ventana")
+        return real(repo, *args)
+
+    monkeypatch.setattr(webpublish, "_git", meanwhile)
+    with pytest.raises(RuntimeError, match="hoy no(.|\n)*OJO: no se ha podido dejar"):
+        PUBLISHERS["noche.json"](mine, monkeypatch)
+    assert unpushed(mine) == ["de otra ventana", "Prevision de 2026-12-23T12:00:00+00:00"]
+
+
+def test_another_pass_publishing_in_between_is_not_covered(clones, monkeypatch):
+    """Otra pasada en ESTE clon, entre traer lo de arriba y nuestro commit: lo suyo
+    es mas nuevo que lo que se comparo."""
+    mine = clones["mine"]
+    real, newer = webpublish.own_commit, {**PAYLOAD, "v": "mas nuevo"}
+
+    def another_first(*args):
+        monkeypatch.setattr(webpublish, "own_commit", real)
+        assert webpublish.publish(repo=mine, payload=newer)
+        return real(*args)
+
+    monkeypatch.setattr(webpublish, "own_commit", another_first)
+    with pytest.raises(gitclone.PullFailed, match="en noche.json"):
+        PUBLISHERS["noche.json"](mine, monkeypatch)
+    assert "mas nuevo" in remote_file(clones, "noche.json") and unpushed(mine) == []
+
+
+def test_other_line_endings_are_not_a_clash(clones, monkeypatch):
+    """Con `autocrlf`, como en este PC, el autostash reescribe con CRLF lo que habia
+    tocado con LF. Nadie lo ha publicado: no es un choque."""
+    mine = clones["mine"]
+    git(mine, "config", "core.autocrlf", "true")
+    push_from_other(clones, "otro.txt")
+    (mine / "noche.json").write_bytes(b'{"v": "tocado a mano"}\n')
+    assert PUBLISHERS["noche.json"](mine, monkeypatch)
+    assert "lo nuevo" in remote_file(clones, "noche.json")
+
+
+def test_if_the_file_cannot_be_put_back_both_things_are_said(clones, monkeypatch):
+    """Con el fichero bloqueado: el motivo del push no se pierde detras del otro."""
+    mine, real = clones["mine"], webpublish._git
+    reject_pushes(clones)
+
+    def locked(repo, *args):
+        if args[0] == "push":
+            (mine / "noche.json").chmod(0o444)
+        return real(repo, *args)
+
+    monkeypatch.setattr(webpublish, "_git", locked)
+    try:
+        with pytest.raises(RuntimeError, match="(?s)hoy no.*OJO: no se ha podido dejar"):
+            PUBLISHERS["noche.json"](mine, monkeypatch)
+    finally:
+        (mine / "noche.json").chmod(0o644)
+    assert unpushed(mine) == []
+
+
+def test_ctrl_c_during_the_push_leaves_no_commit_behind(clones, monkeypatch):
+    mine = clones["mine"]
+    before = snapshot(mine)
+    real = webpublish._git
+
+    def interrupted(repo, *args):
+        if args[0] == "push":
+            raise KeyboardInterrupt
+        return real(repo, *args)
+
+    monkeypatch.setattr(webpublish, "_git", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        PUBLISHERS["noche.json"](mine, monkeypatch)
+    assert snapshot(mine) == before
+
+
+# --- un push que dice que no y SI ha llegado ---------------------------------
+
+def deliver_but_fail(clones, on=True):
+    """El remoto recibe el commit y la conexion acaba mal: `git push` sale con 1."""
+    if on:
+        git(clones["mine"], "config", "remote.origin.receivepack",
+            'f() { git-receive-pack "$@"; exit 1; }; f')
+    else:
+        git(clones["mine"], "config", "--unset", "remote.origin.receivepack")
+
+
+def test_a_push_that_fails_but_arrived_is_published(clones, monkeypatch):
+    mine = clones["mine"]
+    deliver_but_fail(clones)
+    commit = PUBLISHERS["noche.json"](mine, monkeypatch)
+    assert commit and git(mine, "rev-parse", commit) == remote_head(clones)
+    assert unpushed(mine) == []
+
+
+def test_it_also_counts_if_someone_pushed_on_top(clones, monkeypatch):
+    """La punta del remoto ya no es nuestro commit, pero lo lleva debajo."""
+    mine = clones["mine"]
+    deliver_but_fail(clones)
+    real = webpublish._git
+
+    def then_another(repo, *args):
+        result = real(repo, *args)
+        if args[0] == "push":
+            git(clones["other"], "pull", "-q", "--rebase")
+            push_from_other(clones, "otro.txt")
+        return result
+
+    monkeypatch.setattr(webpublish, "_git", then_another)
+    commit = PUBLISHERS["noche.json"](mine, monkeypatch)
+    assert git(mine, "log", "-1", "--format=%s", commit) == "Prevision de 2026-12-23T12:00:00+00:00"
+    assert remote_file(clones, "noche.json") == (mine / "noche.json").read_text().strip()
+
+
+# --- lo que se publico, anotado ----------------------------------------------
+
+def forecast(generated, p=0.5):
+    return {"generado_utc": generated, "noches": [
+        {"noche": "2026-12-23", "probabilidad_de_abrir": p, "horas": []}]}
+
+
+@pytest.fixture
+def job(clones, monkeypatch, tmp_path):
+    """`_job_publish` de verdad, con la prevision y el archivo de prueba."""
+    mine = clones["mine"]
+    (mine / "noche.json").write_text(json.dumps(forecast("2026-12-23T06:00:00+00:00", 0.1)))
+    git(mine, "commit", "-qam", "la que habia")
+    git(mine, "push", "-q")
+    data = tmp_path / "data"
+    monkeypatch.setattr(archive, "DATA_ROOT", data)
+    monkeypatch.setattr("astroweather.queries.DATA_ROOT", data)
+    monkeypatch.setattr(webpublish, "repo_path", lambda: mine)
+    monkeypatch.setattr("astroweather.webexport.write", lambda **k: "noche.json")
+
+    def run(generated, p=0.5):
+        monkeypatch.setattr("astroweather.webexport.build", lambda *a, **k: forecast(generated, p))
+        return scheduler._job_publish()
+
+    run.recorded = lambda: [f"{pub['generated']:%H:%M}" for pub in nightscore.captured_publications(data)]
+    run.files = lambda: len(list(data.rglob("*.parquet")))
+    return run
+
+
+def test_after_a_rejected_push_the_retry_publishes_and_records(clones, monkeypatch, job):
+    """U1 entero: ni sale con el trabajo siguiente, ni se queda sin anotar."""
+    reject_pushes(clones)
+    with pytest.raises(RuntimeError, match="hoy no"):
+        job("2026-12-23T12:00:00+00:00")
+    assert job.recorded() == []
+    reject_pushes(clones, False)
+    assert PUBLISHERS["marcador.json"](clones["mine"], monkeypatch)
+    assert "06:00" in remote_file(clones, "noche.json")
+
+    job("2026-12-23T12:30:00+00:00")
+    assert "12:30" in remote_file(clones, "noche.json")
+    assert job.recorded() == ["06:00", "12:30"]         # y la que habia, que tampoco estaba
+
+
+def test_a_push_that_arrived_is_recorded_on_the_spot(clones, job):
+    job("2026-12-23T07:00:00+00:00", 0.2)
+    deliver_but_fail(clones)
+    job("2026-12-23T12:00:00+00:00")
+    assert job.recorded() == ["06:00", "07:00", "12:00"]
+
+
+@pytest.mark.parametrize("changes", (False, True))
+@pytest.mark.parametrize("someone_pulls", (False, True))
+def test_a_push_that_arrived_without_knowing_is_recorded_later(clones, monkeypatch, job, changes, someone_pulls):
+    """El caso traicionero: llego, git dijo que no y no se pudo preguntar. El
+    reintento puede ver lo mismo que hay arriba (y callar) o taparlo con otra."""
+    job("2026-12-23T07:00:00+00:00", 0.2)
+    deliver_but_fail(clones)
+    real = gitclone.run_git
+    monkeypatch.setattr(gitclone, "run_git", lambda repo, *args: real(
+        repo, *(("fetch", "no-existe") if args == ("fetch",) else args)))
+    with pytest.raises(RuntimeError, match="no se puede preguntar si ha llegado"):
+        job("2026-12-23T12:00:00+00:00")
+    assert "12:00" in remote_file(clones, "noche.json") and "12:00" not in job.recorded()
+    monkeypatch.setattr(gitclone, "run_git", real)
+    deliver_but_fail(clones, False)
+
+    if someone_pulls:
+        assert PUBLISHERS["marcador.json"](clones["mine"], monkeypatch)
+    else:
+        with pytest.raises(gitclone.PullFailed, match="en noche.json"):
+            job("2026-12-23T12:30:00+00:00", 0.9 if changes else 0.5)
+    job("2026-12-23T13:00:00+00:00", 0.9 if changes else 0.5)
+    assert job.recorded() == ["06:00", "07:00", "12:00"] + (["13:00"] if changes else [])
+
+
+def test_in_the_runner_with_a_clone_of_depth_one(clones, monkeypatch, job, tmp_path):
+    """Lo que ve Actions: solo la punta, que es de otro trabajo, y arriba una
+    prevision sin anotar. Y su push tambien puede llegar diciendo que no."""
+    other = clones["other"]
+    git(other, "pull", "-q")
+    push_from_other(clones, "noche.json", json.dumps(forecast("2026-12-23T12:00:00+00:00")))
+    push_from_other(clones, "marcador.json")
+    runner = tmp_path / "runner"
+    git(tmp_path, "clone", "-q", "--depth", "1", (tmp_path / "remote.git").as_uri(), str(runner))
+    for key, value in (("user.email", "t@example.com"), ("user.name", "runner")):
+        git(runner, "config", key, value)
+    assert git(runner, "rev-list", "--count", "HEAD") == "1"
+    monkeypatch.setattr(webpublish, "repo_path", lambda: runner)
+    deliver_but_fail({"mine": runner})
+    job("2026-12-23T13:00:00+00:00", 0.9)
+    assert job.recorded() == ["12:00", "13:00"]
+    assert "13:00" in remote_file(clones, "noche.json")
+
+
+def test_what_is_already_recorded_is_not_written_again(job):
+    job("2026-12-23T12:00:00+00:00")
+    files = job.files()
+    assert job("2026-12-23T13:00:00+00:00") == "la prevision no ha cambiado"
+    assert job.files() == files and job.recorded() == ["06:00", "12:00"]
+
+
+def test_if_it_could_not_be_recorded_the_next_pass_does(monkeypatch, job):
+    """Ya esta publicada: el reintento la ve igual y no volvia a anotarla."""
+    real = nightscore.record_publication
+
+    def full_disk(*args, **kwargs):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(nightscore, "record_publication", full_disk)
+    with pytest.raises(OSError):
+        job("2026-12-23T12:00:00+00:00")
+    monkeypatch.setattr(nightscore, "record_publication", real)
+    job("2026-12-23T12:30:00+00:00")
+    assert job.recorded() == ["06:00", "12:00"]
+
+
+def test_what_never_went_up_is_not_recorded(clones, job):
+    """Un commit local que nadie ha visto no se puntua."""
+    mine = clones["mine"]
+    (mine / "noche.json").write_text(json.dumps(forecast("2026-12-23T10:00:00+00:00", 0.7)))
+    git(mine, "commit", "-qam", "sin subir")
+    assert job("2026-12-23T11:00:00+00:00", 0.7).startswith("la prevision no ha cambiado")
+    assert job.recorded() == ["06:00"]
 
 
 @each_publisher
@@ -147,6 +461,18 @@ def test_a_clone_already_halfway_is_not_touched(clones, monkeypatch, file):
         PUBLISHERS[file](mine, monkeypatch)
     assert snapshot(mine) == before
     assert remote_head(clones) == theirs
+
+
+@each_publisher
+def test_a_stuck_clone_is_said_even_with_nothing_new(clones, monkeypatch, file):
+    """Con lo mismo que ya hay no se llega al pull: «sin cambios» sobre un clon
+    atascado es como estuvo tres semanas sin que nadie lo viera."""
+    mine = clones["mine"]
+    assert PUBLISHERS[file](mine, monkeypatch)
+    assert PUBLISHERS[file](mine, monkeypatch) is None
+    git(mine, "checkout", "-q", "--detach")
+    with pytest.raises(gitclone.CloneStuck):
+        PUBLISHERS[file](mine, monkeypatch)
 
 
 @each_publisher
@@ -219,7 +545,8 @@ def test_a_new_file_that_cannot_be_committed_is_not_left_behind(clones):
     mine = clones["mine"]
     (mine / ".git" / "index.lock").write_text("")
     with pytest.raises(RuntimeError, match="index.lock"):
-        gitclone.commit_file(mine, "nuevo.json", "{}", "nuevo")
+        with gitclone.own_commit(mine, "nuevo.json", "{}", "nuevo", None):
+            pass
     assert not (mine / "nuevo.json").exists()
 
 
@@ -229,7 +556,8 @@ def test_an_unchanged_file_is_not_a_commit_whatever_else_is_staged(clones):
     leave_unsaved_work(mine)
     (mine / "noche.json").write_text('{"v": "base"}\n')
     before = snapshot(mine)
-    assert gitclone.commit_file(mine, "noche.json", '{"v": "base"}\n', "nada") is False
+    with gitclone.own_commit(mine, "noche.json", '{"v": "base"}\n', "nada", '{"v": "base"}\n') as commit:
+        assert commit == ""
     assert snapshot(mine) == before
 
 
@@ -442,7 +770,8 @@ def test_two_at_once_do_not_undo_each_other(clones):
         with pytest.raises(gitclone.PullFailed, match="otra pasada"):
             gitclone.pull_rebase(mine)
         with pytest.raises(gitclone.PullFailed, match="otra pasada"):
-            gitclone.commit_file(mine, "noche.json", "{}", "a la vez")
+            with gitclone.own_commit(mine, "noche.json", "{}", "a la vez", '{"v": "mio"}\n'):
+                pass
         assert snapshot(mine) == before
     finally:
         other.communicate("ya\n", timeout=60)

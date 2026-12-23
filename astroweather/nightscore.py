@@ -71,6 +71,10 @@ RESCORE_NIGHTS = 4
 # diaria. Tienen que cubrir el tramo sin cambios mas largo que se quiera repartir
 # (29-09 a 08-10: nueve noches) y la vispera de la noche mas vieja que se rehace.
 LOOKBACK_DAYS = 14
+# Hasta donde se busca una publicacion sin anotar. `publicar` toca cada 6 h y, si
+# falla, cada pasada: dos dias son ocho turnos. En el runner da igual (su clon solo
+# tiene la punta); en un PC con el historial entero, evita releerlo cada vez.
+MISSED_WINDOW = dt.timedelta(days=2)
 DATASET = "night_scores"
 PUBLICATIONS = "night_publications"
 VERSION = "nightscore/1"
@@ -141,6 +145,30 @@ def record_publication(payload: dict, root: Path | None = None,
     pub = NT.parse_publication(payload)
     return write_canonical(publication_rows(pub, source), dataset=PUBLICATIONS,
                            site_id=NERPIO.site_id, root=root)
+
+
+def record_missing(data_repo: Path, root: Path | None = None) -> int:
+    """Anota lo que esta publicado y no en `night_publications`; cuantas eran.
+
+    `record_publication` solo ve lo de su pasada. Si aquella publico y no llego a
+    anotarlo (un push que dijo que no y si llego, el disco lleno, el runner
+    cortado), la siguiente ve la prevision igual, o la tapa con otra, y nadie
+    vuelve a por ella. Se mira lo que tiene el REMOTO y no la rama de este clon:
+    lo que no ha subido no lo ha visto nadie.
+
+    El runner solo ve la punta: si otra maquina publica encima antes de su pasada
+    siguiente, la de debajo no la encuentra (un PC con el historial, si).
+    """
+    from .archive import write_canonical
+    from .queries import DATA_ROOT
+    since = dt.datetime.now(UTC) - MISSED_WINDOW
+    recorded = {NT.aware(r["published_utc"]) for r in read_rows(Path(root or DATA_ROOT), PUBLICATIONS)}
+    missing = [pub for pub in NT.published_history(data_repo, since, "@{upstream}")
+               if pub["generated"] not in recorded]
+    for pub in missing:
+        write_canonical(publication_rows(pub, "git noche.json"), dataset=PUBLICATIONS,
+                        site_id=NERPIO.site_id, root=root)
+    return len(missing)
 
 
 def captured_publications(root: Path, since: dt.datetime | None = None) -> list[dict]:

@@ -13,8 +13,9 @@ Desde el 26-10-2026. Cuatro piezas encadenadas, que corren dentro del colector
 Desde el 23-12-2026 hay una quinta, la sombra (`sombra`, `formulashadow.py`): cada 6 h,
 despues de publicar, archiva en `formula_shadow/` lo que dicen las DOS formulas del techo
 (la vigente y la de capas) para las noches 0 a 4, sin publicar nada. `nota` las puntua en
-`night_scores.shadow_json` y el acumulado sale en `salud.formulas`. Que es la formula de
-capas y como se enciende: `docs/formula_capas_2026-12.md`.
+`night_scores.shadow_json` y el acumulado sale en `salud.formulas`; si deja de archivarse lo
+dice `salud.fuentes` (seccion 3). Que es la formula de capas y como se enciende:
+`docs/formula_capas_2026-12.md`.
 
 Y una sexta, los examenes de las formulas (`formulas_ajuste` y `formula_examen`,
 `formulacontest.py`, a diario detras de `techo_curva`): el primero reajusta la de capas con
@@ -61,7 +62,10 @@ fotos es lo unico que le permite repartir manana lo de hoy.
 **Lo publicado** sale de las capturas que hace `publicar` en cada commit de
 `noche.json` (`night_publications`, `nightscore.record_publication`): el repo de
 datos tambien se clona con profundidad 1, y a la manana siguiente la version de
-las 16 UTC ya no esta. Donde hay historial completo (el escritorio) se usa
+las 16 UTC ya no esta. Despues, `publicar` repasa lo que tiene el remoto y anota lo
+que falte (`nightscore.record_missing`, `source` = `git noche.json`): lo que una pasada
+publico sin llegar a anotarlo. Faltan dos, las del 04-11-2026 de las 10:03 y las 10:31
+UTC, de antes de este repaso. Donde hay historial completo (el escritorio) se usa
 tambien. D0 = la publicacion vigente a las 16 UTC del dia de la noche; D-1 = la
 de la vispera, para esa misma noche.
 
@@ -242,11 +246,17 @@ historial guarda cuando cambia un nivel o una cifra diaria, no cada pasada.
 ### Las fuentes calladas y las claves (23-12-2026)
 
 El polvo llevaba un mes sin un dato y AEMET 18 dias, y nada de esto lo decia:
-solo se miraban cinco sensores. `fuentes` compara el ultimo dato archivado de 16
+solo se miraban cinco sensores. `fuentes` compara el ultimo dato archivado de 17
 fuentes con el periodo de su trabajo, y ademas mira cuando termino bien cada
 trabajo (los que no dejan nada en el archivo, como `nubes`, solo se ven asi).
 Las tablas son `health.SOURCES` y `health.JOBS_WITHOUT_SOURCE`: un trabajo nuevo
 tiene que estar en una de las dos o la bateria falla.
+
+La sombra es una de las 17. Su trabajo no falla nunca, a proposito (un fallo se
+reintentaria cada media hora), asi que parada parecia hecha, y el examen de las
+formulas necesita 45 noches como minimo. Cuenta la ultima pasada en que la formula
+que NO se publica contesto ella misma: archivar solo la publicada, o la otra cayendo
+siempre a la publicada, no sirve para comparar y sale como parada.
 
 WeatherNext viaja al archivo por meses cerrados. Fuera del runner se compara con
 el dia 1 del mes en curso, no con hoy: si no, saldria callado siempre. El propio
@@ -315,7 +325,7 @@ ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
    "cloudwatcher": {"...": "igual"}, "estacion": {}, "fotometro": {}, "allsky": {}
   },
   "fuentes": {"nivel": "aviso", "motivo": "1 sin novedad: polvo",
-              "fuentes_miradas": 16, "trabajos_mirados": 20,
+              "fuentes_miradas": 17, "trabajos_mirados": 20,
               "calladas": {"polvo": {"nivel": "aviso", "de": "fuente", "trabajo": "polvo",
                 "error": "SensorSinDatos",
                 "motivo": "sin dato nuevo desde el 21-11-2026 21:00 UTC (toca cada 8 h); el trabajo falla: SensorSinDatos",
@@ -331,8 +341,8 @@ ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
                   "dif_brier": -0.054, "dif_brier_ic90": [-0.121, 0.011],
                   "auc_vigente": 0.95, "auc_aspirante": 0.925,
                   "curva_vigente_ajustada": "2026-10-26T22:11:22+00:00"},
-  "formulas": {"nivel": "ok", "motivo": "al dia", "publicada": "vigente", "sombra": "capas",
-               "ultima_utc": "2027-01-10T14:32:20+00:00", "desde": "2026-12-23", "hasta": "2027-01-09",
+  "formulas": {"publicada": "vigente", "sombra": "capas",
+               "desde": "2026-12-23", "hasta": "2027-01-09",
                "por_antelacion": [
                 {"dias": 0, "noches": 17, "noches_abiertas": 11,
                  "aciertos": {"vigente": 14, "capas": 15}, "brier": {"vigente": 0.12, "capas": 0.09},
@@ -355,8 +365,9 @@ Unidades: horas en h, fracciones y probabilidades 0-1, Brier y BSS sin unidad,
 instantes ISO 8601 en UTC, noches por la fecha en que empiezan. Todas las
 claves de nivel valen `ok`, `aviso` o `rojo`. Las cifras de `formulas` son inventadas, para
 ensenar el formato: `dif_brier` es capas menos vigente (negativo, gana capas), el intervalo
-sale a partir de 10 noches y su `nivel` (la sombra lleva mas de 13 h parada) no cuenta en el
-`nivel` de la salud. En `allsky_corte`, desde el
+sale a partir de 10 noches. `formulas` no lleva `nivel` ni `motivo` salvo que no se haya podido
+calcular, y entonces cuenta en el general: que la sombra este parada lo dice `fuentes`. En
+`allsky_corte`, desde el
 23-12-2026 `noches_con_corte` y `noches_con_corte_temprano` valen lo mismo: ya no
 hay corte «habitual» que perdonar. `ultimas_noches` trae las 14
 noches anteriores a hoy que tengan fila, en orden. Un cambio de formato sube
@@ -689,6 +700,7 @@ lleva `nota` y `techo_curva`.
 | `nube_curva` | 1 vez por semana | 19,3 s (19,2-19,4; 16 s son la verdad del fotometro desde el 21-11-2025, que crece ~1,5 s por mes) |
 | `modelo_d1` | 1 vez por semana, misma pasada | 8 s mas (27,0 s los dos juntos: comparten la verdad) |
 | `publicar` (captura) | cada commit de `noche.json` | una escritura de 2 filas |
+| `publicar` (repaso de lo no anotado) | cada vez que corre, 4 al dia | 0,34 s (0,33-0,37; en este PC, con un clon de profundidad 1 y las publicaciones hasta el 23-12-2026) |
 
 La pasada que lleva `nota` y `techo_curva` (la primera tras las 10 UTC) sube
 ~10 s sobre lo que costaba con el `techo_curva` anterior: si una pasada normal

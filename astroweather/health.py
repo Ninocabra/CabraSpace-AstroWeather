@@ -152,7 +152,8 @@ class Source(NamedTuple):
 # recogida en lo demas (el `run_utc` de Open-Meteo es el dia truncado a 00Z, y los
 # dias de AEMET se publican con 3-4 de retraso).
 NEWEST_COLUMN = {"measurements": "t_utc", "forecasts": "retrieved_at",
-                 "daily_observations": "retrieved_at", "night_publications": "published_utc"}
+                 "daily_observations": "retrieved_at", "night_publications": "published_utc",
+                 "formula_shadow": "computed_utc"}
 
 SOURCES = {
     "polvo": Source("polvo", "measurements", "source = 'astrocamp_dust_png'"),
@@ -174,6 +175,10 @@ SOURCES = {
     "aerosol_especies": Source("aerosol", "forecasts", "model = 'cams_ads'"),
     "prediccion": Source("prediccion", "forecasts", "model = 'astroweather'"),
     "noche_publicada": Source("publicar", "night_publications", "true"),
+    # La formula que NO se publica, y contestando ella: con la publicada sola, o con
+    # la otra cayendo siempre a esta (`reason`), no hay nada que comparar. El trabajo
+    # no falla nunca (`formulashadow.run`), asi que solo se ve por lo que archiva.
+    "sombra": Source("sombra", "formula_shadow", "NOT published AND formula_used = formula"),
 }
 
 # Los trabajos sin fila en SOURCES, y por que. De ellos se vigila solo cuando
@@ -184,7 +189,7 @@ JOBS_WITHOUT_SOURCE = {
                     "sus lecturas las juzga el bloque `sensores`"),
     **dict.fromkeys(("nubes", "ahora"), "publican en el repo de datos, no en el archivo"),
     **dict.fromkeys(("verificacion", "suelo", "nota", "techo_curva", "nube_curva", "modelo_d1",
-                     "formulas_ajuste", "formula_examen", "sombra", "seeing_terciles",
+                     "formulas_ajuste", "formula_examen", "seeing_terciles",
                      "credenciales"), "calculan, no recogen"),
     **dict.fromkeys(("salud", "archivo"), "son los que lo cuentan: si no corren, no hay bloque"),
 }
@@ -544,7 +549,8 @@ def source_block(now: dt.datetime, newest: dict[str, dt.datetime | None],
         if away and now - month_start < dt.timedelta(days=1):
             continue                    # el mes que acaba de cerrar aun no ha viajado
         judge("fuente", name, spec.job, newest.get(name), month_start if away else now,
-              "sin dato nuevo desde", f"ni un dato desde el {_previous_month(now):%d-%m-%Y}")
+              "sin dato nuevo desde",
+              f"ningun dato archivado, mirando desde el {_previous_month(now):%d-%m-%Y}")
     explained = {entry["trabajo"] for entry in silent.values()}
     looked = 0
     for job, spec in JOBS.items() if done or errors else ():
@@ -696,10 +702,10 @@ def compute(root: Path | None = None, now: dt.datetime | None = None, *,
     block["curva_techo"] = guard("curva", lambda: decision_block(root, now))
 
     def formulas():
-        # Informativo (23-12-2026): las dos formulas del techo contra lo que paso. Su
-        # `nivel` NO entra en el de la salud: la sombra no se publica.
+        # Informativo (23-12-2026): las dos formulas del techo contra lo que paso. No
+        # lleva `nivel`: que la sombra se pare lo dice `fuentes`, como de las demas.
         from .formulashadow import summary
-        return summary(latest_scores(root), root, now)
+        return summary(latest_scores(root))
 
     def examen():
         from .curvecontest import decisions
@@ -714,8 +720,10 @@ def compute(root: Path | None = None, now: dt.datetime | None = None, *,
     block["nivel"] = _worst(block["nota"]["nivel"], *sensor_levels,
                             block["fuentes"]["nivel"], block["credenciales"]["nivel"],
                             block["allsky_corte"]["nivel"], block["curva_techo"]["nivel"])
-    # El del EXAMEN si entra: que la formula publicada pierda contra otra es cosa de Nino.
-    block["nivel"] = _worst(block["nivel"], block["formulas"]["examen"]["nivel"])
+    # El del EXAMEN entra: que la formula publicada pierda contra otra es cosa de Nino.
+    # Y `formulas` solo trae `nivel` si no se pudo calcular (`guard`): eso tampoco se calla.
+    block["nivel"] = _worst(block["nivel"], block["formulas"].get("nivel", "ok"),
+                            block["formulas"]["examen"]["nivel"])
     return block
 
 

@@ -32,7 +32,8 @@ import os
 from pathlib import Path
 
 from . import numeros
-from .gitclone import commit_file, pull_rebase, require_settled, run_git as _git
+from .gitclone import (own_commit, pull_rebase, reached_remote, read_text, require_settled,
+                       run_git as _git)
 from .site import NERPIO, Site
 from .webexport import build
 
@@ -70,6 +71,32 @@ def _significant(payload: dict) -> str:
                       sort_keys=True, ensure_ascii=False)
 
 
+def _upload(repo: Path, name: str, text: str, message: str, what: str, *, push: bool) -> str | None:
+    """Commitea ese fichero y lo sube: o llega al remoto o el commit no ha existido.
+
+    Devuelve el commit, o None si el fichero no cambia nada. El camino de los
+    cuatro publicadores de abajo.
+
+    Lo de arriba se trae ANTES de commitear (23-12-2026; antes era despues): asi,
+    con el commit hecho, lo unico que puede fallar es el push, y deshacerlo es
+    quitar ese commit y nada mas (`own_commit`).
+    """
+    compared = read_text(repo / name)
+    if push:
+        pull_rebase(repo)
+    with own_commit(repo, name, text, message, compared) as commit:
+        if commit and push:
+            pushed = _git(repo, "push")
+            if pushed.returncode != 0:
+                arrived = reached_remote(repo, commit)
+                if not arrived:
+                    doubt = " (y no se puede preguntar si ha llegado)" if arrived is None else ""
+                    raise RuntimeError(f"{what} sin subir{doubt}: {pushed.stderr.strip()}")
+                logger.warning("%s: git push dijo que no, pero el commit esta arriba: %s",
+                               what, pushed.stderr.strip())
+    return _git(repo, "rev-parse", "--short", commit).stdout.strip() if commit else None
+
+
 def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
             repo: Path | None = None, push: bool = True,
             payload: dict | None = None) -> str | None:
@@ -96,19 +123,8 @@ def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
         if previous is not None and _significant(previous) == _significant(payload):
             return None
 
-    generated = payload.get("generado_utc", "")
-    if not commit_file(repo, FILENAME, texto, f"Prevision de {generated}"):
-        return None
-    if push:
-        # Rebase antes de empujar. Cuando esto corria en un PC, un push
-        # rechazado dejaba el commit en local y la pasada siguiente lo
-        # reintentaba; desde que la recogida vive en un runner que se DESTRUYE
-        # al terminar, "queda en local" significa que se ha perdido.
-        pull_rebase(repo)
-        pushed = _git(repo, "push")
-        if pushed.returncode != 0:
-            raise RuntimeError(f"publicado en local pero sin subir: {pushed.stderr.strip()}")
-    return _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+    return _upload(repo, FILENAME, texto, f"Prevision de {payload.get('generado_utc', '')}",
+                   "prevision", push=push)
 
 
 # El fichero pequeno. `noche.json` son 660 kB y cuesta 26 s de calculo; esto
@@ -168,14 +184,8 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
                                       for k in ("sensores", "noche_en_curso")):
             return None
 
-    if not commit_file(repo, FICHERO_AHORA, texto, f"Sensores de {contenido['leido_utc']}"):
-        return None
-    if push:
-        pull_rebase(repo)
-        subido = _git(repo, "push")
-        if subido.returncode != 0:
-            raise RuntimeError(f"sensores sin subir: {subido.stderr.strip()}")
-    return _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+    return _upload(repo, FICHERO_AHORA, texto, f"Sensores de {contenido['leido_utc']}",
+                   "sensores", push=push)
 
 
 # El campo de nubes del mapa. Aparte de `noche.json` por la misma razon que
@@ -220,14 +230,8 @@ def publicar_nubes(site: Site = NERPIO, *, repo: Path | None = None,
     # campo. Indentado esto pasa de 91 kB a mas de 300 sin anadir NADA legible
     # -- nadie va a leer a mano una cadena de 465 caracteres -- y el repo es
     # publico y se reescribe cuatro veces al dia.
-    if not commit_file(repo, FICHERO_NUBES, texto, f"Nubes de mapa de {payload.get('generado_utc', '')}"):
-        return None
-    if push:
-        pull_rebase(repo)
-        subido = _git(repo, "push")
-        if subido.returncode != 0:
-            raise RuntimeError(f"nubes sin subir: {subido.stderr.strip()}")
-    return _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+    return _upload(repo, FICHERO_NUBES, texto, f"Nubes de mapa de {payload.get('generado_utc', '')}",
+                   "nubes", push=push)
 
 
 # La salud del producto y sus ultimas notas, para que la web pueda pintar
@@ -260,14 +264,8 @@ def publicar_marcador(*, payload: dict, repo: Path | None = None,
             previo = None
         if previo is not None and significant(previo) == significant(payload):
             return None
-    if not commit_file(repo, FICHERO_MARCADOR, texto, f"Marcador de {payload.get('generado_utc', '')}"):
-        return None
-    if push:
-        pull_rebase(repo)
-        subido = _git(repo, "push")
-        if subido.returncode != 0:
-            raise RuntimeError(f"marcador sin subir: {subido.stderr.strip()}")
-    return _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+    return _upload(repo, FICHERO_MARCADOR, texto, f"Marcador de {payload.get('generado_utc', '')}",
+                   "marcador", push=push)
 
 
 def main() -> None:

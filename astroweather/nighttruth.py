@@ -36,6 +36,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .archive import SENSORS_FIXED
+from .gitclone import SIN_VENTANA
 
 
 UTC = dt.timezone.utc
@@ -99,18 +100,18 @@ def aware(t: dt.datetime) -> dt.datetime:
 
 def git(repo: Path, *args: str) -> bytes:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
-                          check=True).stdout
+                          creationflags=SIN_VENTANA, check=True).stdout
 
 
-def file_history(repo: Path, path: str,
-                 since: dt.datetime | None = None) -> list[tuple[dt.datetime, dict]]:
+def file_history(repo: Path, path: str, since: dt.datetime | None = None,
+                 ref: str = "HEAD") -> list[tuple[dt.datetime, dict]]:
     """Cada version de un JSON en el historial git: (fecha del commit, contenido).
 
     `since` acota por fecha de commit: la nota diaria solo necesita los ultimos
     dias, y leer las 216 versiones de `noche.json` (660 kB cada una) costaria
     mas que toda la pasada del colector."""
     extra = [f"--since={since.isoformat()}"] if since is not None else []
-    log = git(repo, "log", "--reverse", "--format=%H %cI", *extra, "--", path).decode()
+    log = git(repo, "log", "--reverse", "--format=%H %cI", *extra, ref, "--", path).decode()
     out = []
     for line in log.splitlines():
         if not line.strip():
@@ -407,10 +408,11 @@ def parse_publication(d: dict) -> dict:
             "curve_fitted": confianza.get("curva_ajustada_el")}
 
 
-def published_history(data_repo: Path, since: dt.datetime | None = None) -> list[dict]:
+def published_history(data_repo: Path, since: dt.datetime | None = None,
+                      ref: str = "HEAD") -> list[dict]:
     """Cada version de `noche.json` en el historial del repo de datos, analizada y
     en orden de generacion."""
-    pubs = [parse_publication(d) for _, d in file_history(data_repo, "noche.json", since)
+    pubs = [parse_publication(d) for _, d in file_history(data_repo, "noche.json", since, ref)
             if d.get("generado_utc")]
     pubs.sort(key=lambda p: p["generated"])
     return pubs
