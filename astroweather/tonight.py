@@ -30,6 +30,10 @@ from .site import NERPIO, Site
 
 logger = logging.getLogger("astroweather.tonight")
 
+# Con este nombre archivamos lo NUESTRO entre las previsiones
+# (`workers/archive_prediction.MODEL`). No es un proveedor: ver `_forecast_rows`.
+OWN_MODEL = "astroweather"
+
 
 @dataclass
 class HourForecast:
@@ -40,9 +44,9 @@ class HourForecast:
     moon_altitude: float
     safety: SafetyVerdict
     calibrated: bool
-    # Which model the cloud (and so the probability) came from. The web needs
-    # it: WeatherNext's raw cloud cannot be republished (its terms of use,
-    # section 3), only what is derived from it.
+    # Which model the cloud (and so the probability) REALLY came from, read from
+    # its own row. The web needs it: WeatherNext's raw cloud cannot be republished
+    # (its terms of use, section 3), only what is derived from it.
     cloud_model: str | None = None
     # Con la formula de capas, lo que mas resta a esta hora: 'nubes', 'lluvia' o
     # 'viento' (`rooflayers.culprit`). Con la vigente, None.
@@ -93,8 +97,9 @@ class NightReport:
     # de capas y no se pudo usar o le falta un modelo, por que.
     formula: str = rooflayers.FORMULA_CURRENT
     formula_warning: str | None = None
-    # La nube no es de `cloud_model` sino del plan B (`_forecast_rows` sin modelo), que
-    # puede ser CUALQUIERA, WeatherNext incluido: esa nube no se puede archivar en claro.
+    # La nube no es del modelo de la curva sino del plan B (`_forecast_rows` sin modelo),
+    # que puede ser CUALQUIERA, WeatherNext incluido. Desde el 23-12-2026 `cloud_model` y
+    # el de cada hora dicen cual (varios, unidos con "+"); la curva sigue en `curve_model`.
     cloud_from_plan_b: bool = False
 
     @property
@@ -266,11 +271,17 @@ def _forecast_rows(site: Site, start: dt.datetime, end: dt.datetime, root=None,
     # consulta -- tres llamadas seguidas dieron 0,52, 0,61 y 0,66 la misma
     # noche en un PC sin ECMWF. Y el desempate por modelo hace el resultado
     # repetible cuando dos proveedores comparten hora de pasada.
+    #
+    # Ni puede cogerse A SI MISMO (23-12-2026): lo que publicamos se archiva aqui con
+    # nombre propio y con la hora de la pasada en `run_utc`, asi que era SIEMPRE la fila
+    # mas nueva. El plan B devolvia el eco de la publicacion anterior, y si aquella noche
+    # habia salido de WeatherNext, su nube cruda bajo nuestro nombre.
     condicion = ("AND model = ?" if model else
-                 "AND model NOT LIKE '%prev%' AND NOT regexp_matches(model, '_p[0-9]{2}$')")
+                 f"AND model <> '{OWN_MODEL}' AND model NOT LIKE '%prev%' "
+                 "AND NOT regexp_matches(model, '_p[0-9]{2}$')")
     parametros = [site.site_id, start, end] + ([model] if model else [])
     nubes = connection.execute(f"""
-        SELECT valid_utc, cloud_total, lead_h
+        SELECT valid_utc, cloud_total, lead_h, model
         FROM forecasts
         WHERE site_id = ? AND valid_utc BETWEEN ? AND ?
           AND member IS NULL AND cloud_total IS NOT NULL
@@ -281,11 +292,11 @@ def _forecast_rows(site: Site, start: dt.datetime, end: dt.datetime, root=None,
     """, parametros).fetchall()
     seguridad = _safety_rows(connection, site, start, end)
     salida = []
-    for valid, cloud, lead in nubes:
+    for valid, cloud, lead, modelo_nube in nubes:
         viento, racha, precip, pprec, cape, _modelo, modelo_lluvia = seguridad.get(
             valid, (None,) * 7)
         salida.append((valid, cloud, viento, racha, precip, pprec, cape, lead,
-                       modelo_lluvia))
+                       modelo_lluvia, modelo_nube))
     return salida
 
 
@@ -407,7 +418,7 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None, *,
 
     hours: list[HourForecast] = []
     for (valid, cloud, wind, gust, precipitation, probability, cape, lead,
-         precipitation_model) in rows:
+         precipitation_model, row_model) in rows:
         hours_ahead = max(0.0, (valid - now).total_seconds() / 3600)
         verdict = evaluate(
             t_utc=valid, hours_ahead=hours_ahead,
@@ -429,8 +440,10 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None, *,
             moon_altitude=moon[valid].altitude if valid in moon else 0.0,
             safety=verdict,
             calibrated=calibrator is not None,
-            cloud_model=cloud_model,
+            cloud_model=row_model,
         ))
+    # El que de verdad dio la nube, no el que se queria. Sin plan B son el mismo.
+    real_model = "+".join(sorted({r[9] for r in rows})) or cloud_model
 
     if calibrator is None:
         note = "SIN CALIBRAR: probabilidad no disponible"
@@ -452,7 +465,8 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None, *,
         # sigue siendo mejor que ninguna, pero deja de ser lo que promete.
         note += ("\n  AVISO: se calibró con " + mismatch + " y esta noche no hay "
                  "nubes de ese modelo, así que la curva se está aplicando a "
-                 "otro. La probabilidad vale menos de lo que dice el BSS.")
+                 "otro (" + real_model + "). La probabilidad vale menos de lo que "
+                 "dice el BSS.")
     if warning:
         note += "\n  AVISO: " + warning + ". Sale la fórmula vigente."
 
@@ -463,7 +477,7 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None, *,
         moon_illumination=moon_illumination(night.dusk_astronomical or night.night),
         dark_hours=night.dark_hours,
         calibration_note=note,
-        cloud_model=cloud_model,
+        cloud_model=real_model,
         cloud_truth=cloud_truth,
         dusk_astronomical=night.dusk_astronomical,
         dawn_astronomical=night.dawn_astronomical,
