@@ -10,6 +10,12 @@ Desde el 26-10-2026. Cuatro piezas encadenadas, que corren dentro del colector
 | 3. Salud | `salud` (`health.py`) | cada pasada, justo antes de `archivo` | `salud.json`, bloque `salud` de `estado_colector.json`, `marcador.json` del repo de datos | `health.read(root)` o `marcador.json` |
 | 4. Curva del fotometro y modelo a 1 dia | `nube_curva` y `modelo_d1` (`curvecontest.py`) | una vez por semana, desde las 10 UTC, despues de `techo_curva` | `cloud_calibration.json` y `cloud_calibration_weathernext3.json` (solo si ganan) y `curve_decisions/` | `curvecontest.decisions(root, "fotometro")`, `"fotometro_weathernext3"`, `"modelo_d1"` |
 
+Desde el 23-12-2026 hay una quinta, la sombra (`sombra`, `formulashadow.py`): cada 6 h,
+despues de publicar, archiva en `formula_shadow/` lo que dicen las DOS formulas del techo
+(la vigente y la de capas) para las noches 0 a 4, sin publicar nada. `nota` las puntua en
+`night_scores.shadow_json` y el acumulado sale en `salud.formulas`. Que es la formula de
+capas y como se enciende: `docs/formula_capas_2026-12.md`.
+
 La vara de medir y las verdades son las del retroanalisis: `skill.py` (Brier,
 AUC, remuestreo por noches) y `nighttruth.py` (marco de la noche, verdades de
 nubes y su consenso, verdad del techo, lo publicado). `hindcast.py` las importa
@@ -74,6 +80,7 @@ que empieza. Horas en h, fracciones 0-1, instantes en UTC.
 | `d0_outcome`, `d0_hit` | `acierto` / `falsa_alarma` / `sorpresa` / `cierre_bien`, y si el veredicto acerto |
 | `d0_brier`, `d0_hours_error`, `d0_hours_error_dark` | (p - abrio)^2; esperadas - techo; esperadas - techo con Sol < -18 |
 | `dm1_*` | lo mismo para la publicacion de la vispera |
+| `shadow_json` | lo que decian las dos formulas del techo a las 16 UTC de 0 a 4 dias antes: `{"0": {"vigente": 0.72, "capas": 0.81}, ...}`; `"caida": true` si la de capas no se pudo usar y contesto la vigente |
 | `table_seen_utc`, `table_json` | la version de la tabla de AstroCamp vigente al puntuar y su primer instante visto |
 
 Ejemplo (noche del 25-10-2026, del relleno):
@@ -269,7 +276,14 @@ ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
                   "noches_examinadas": 14, "brier_vigente": 0.147, "brier_aspirante": 0.092,
                   "dif_brier": -0.054, "dif_brier_ic90": [-0.121, 0.011],
                   "auc_vigente": 0.95, "auc_aspirante": 0.925,
-                  "curva_vigente_ajustada": "2026-10-26T22:11:22+00:00"}
+                  "curva_vigente_ajustada": "2026-10-26T22:11:22+00:00"},
+  "formulas": {"nivel": "ok", "motivo": "al dia", "publicada": "vigente", "sombra": "capas",
+               "ultima_utc": "2027-01-10T14:32:20+00:00", "desde": "2026-12-23", "hasta": "2027-01-09",
+               "por_antelacion": [
+                {"dias": 0, "noches": 17, "noches_abiertas": 11,
+                 "aciertos": {"vigente": 14, "capas": 15}, "brier": {"vigente": 0.12, "capas": 0.09},
+                 "dif_brier": -0.03, "dif_brier_ic95": [-0.08, 0.02], "caidas_a_vigente": 0},
+                {"dias": 1, "...": "igual, hasta 4"}]}
  },
  "ultimas_noches": [
   {"noche": "2026-10-25", "techo_abrio": true, "techo_horas": 11.0,
@@ -285,7 +299,10 @@ ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
 
 Unidades: horas en h, fracciones y probabilidades 0-1, Brier y BSS sin unidad,
 instantes ISO 8601 en UTC, noches por la fecha en que empiezan. Todas las
-claves de nivel valen `ok`, `aviso` o `rojo`. `ultimas_noches` trae las 14
+claves de nivel valen `ok`, `aviso` o `rojo`. Las cifras de `formulas` son inventadas, para
+ensenar el formato: `dif_brier` es capas menos vigente (negativo, gana capas), el intervalo
+sale a partir de 10 noches y su `nivel` (la sombra lleva mas de 13 h parada) no cuenta en el
+`nivel` de la salud. `ultimas_noches` trae las 14
 noches anteriores a hoy que tengan fila, en orden. Un cambio de formato sube
 `salud.version`. El bloque `salud` de `estado_colector.json` es el mismo objeto
 sin `ultimas_noches`. ~10 kB.

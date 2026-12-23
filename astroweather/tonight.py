@@ -14,8 +14,10 @@ recommender MVP dressed up as the operational one.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from dataclasses import dataclass
 
+from . import rooflayers
 from .roofcalibration import load_calibrator
 from .calibration import (WEATHERNEXT_LEAD_DAYS, WEATHERNEXT_MODEL, Calibrator,
                           model_path)
@@ -25,6 +27,8 @@ from .gates import (SafetyVerdict, evaluate, opening_probability, opening_window
                     probability_usable)
 from .queries import connect
 from .site import NERPIO, Site
+
+logger = logging.getLogger("astroweather.tonight")
 
 
 @dataclass
@@ -40,12 +44,20 @@ class HourForecast:
     # it: WeatherNext's raw cloud cannot be republished (its terms of use,
     # section 3), only what is derived from it.
     cloud_model: str | None = None
+    # Con la formula de capas, lo que mas resta a esta hora: 'nubes', 'lluvia' o
+    # 'viento' (`rooflayers.culprit`). Con la vigente, None.
+    culprit: str | None = None
 
     @property
     def limiting(self) -> str:
         """What is holding this hour back -- the 'why' behind the number."""
         if self.safety.blocking:
             return self.safety.blocking[0].name
+        # El viento y la lluvia van dentro de la probabilidad: si es baja, manda
+        # la causa que mas la baja, y no el primer riesgo en vigilancia.
+        if (self.culprit is not None and self.clear_probability is not None
+                and self.clear_probability < 0.5):
+            return self.culprit
         watching = [r for r in self.safety.risks if r.level == "watch"]
         if watching:
             return watching[0].name
@@ -77,6 +89,13 @@ class NightReport:
     # archivada (`workers/archive_prediction.py`) guarda de cada hora.
     curve_model: str | None = None
     curve_fitted_at: str | None = None
+    # Que formula produjo los numeros (`rooflayers.FORMULAS`) y, si se pidio la
+    # de capas y no se pudo usar o le falta un modelo, por que.
+    formula: str = rooflayers.FORMULA_CURRENT
+    formula_warning: str | None = None
+    # La nube no es de `cloud_model` sino del plan B (`_forecast_rows` sin modelo), que
+    # puede ser CUALQUIERA, WeatherNext incluido: esa nube no se puede archivar en claro.
+    cloud_from_plan_b: bool = False
 
     @property
     def dark_weights(self) -> list[float]:
@@ -226,7 +245,7 @@ def _safety_rows(connection, site: Site, start: dt.datetime, end: dt.datetime):
 
 
 def _forecast_rows(site: Site, start: dt.datetime, end: dt.datetime, root=None,
-                   model: str | None = None):
+                   model: str | None = None, *, connection=None):
     """Las horas de la noche: la NUBE de un modelo, la SEGURIDAD de quien la dé.
 
     El filtro por modelo no es cosmetico para la nube. Sin el, la consulta se
@@ -240,7 +259,7 @@ def _forecast_rows(site: Site, start: dt.datetime, end: dt.datetime, root=None,
     Las variables de SEGURIDAD son otra cosa y van por su camino: ver
     `_safety_rows`.
     """
-    connection = connect(root)
+    connection = connection or connect(root)
     # El plan B (sin el modelo de la curva) no puede coger un PERCENTIL: la
     # media de WeatherNext y sus p10..p90 son la misma pasada, empatan en
     # `run_utc`, y hasta el 18-09-2026 DuckDB elegia una al azar en cada
@@ -277,12 +296,59 @@ def safety_source(site: Site, start: dt.datetime, end: dt.datetime, root=None):
     return sorted(modelos)
 
 
-def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None) -> NightReport:
-    """Build the operational report for the night beginning on `day`."""
+class Sources:
+    """Lo que varias noches seguidas comparten: los marcos de cada noche, las horas
+    previstas en memoria, las variables de la formula de capas y el factor de viento.
+    Leer el archivo y las efemerides es casi todo lo que cuesta un informe, y la sombra
+    (`formulashadow.py`) pide diez en cada pasada. Solo la usa ella."""
+
+    def __init__(self, days: list[dt.datetime], now: dt.datetime, site: Site = NERPIO, root=None):
+        self.now = now
+        self._frames = {day: night_for(day, site) for day in (*days, now)}
+        first = min(n.window_start for n in self._frames.values() if n.window_start)
+        last = max(n.window_end for n in self._frames.values() if n.window_end)
+        try:
+            hours = rooflayers.slots(first, last)
+            self.inputs = dict(zip(hours, rooflayers.inputs_at([(h, now) for h in hours],
+                                                              root, site)))
+        except Exception:                   # noqa: BLE001 -- cada noche lo intentara y lo dira
+            logger.exception("formula de capas: no se pudieron leer las variables")
+            self.inputs = None
+        self.connection = connect(root)
+        self.connection.execute("""
+            CREATE TEMP TABLE noches AS SELECT * FROM forecasts
+            WHERE site_id = ? AND valid_utc BETWEEN ? AND ?
+        """, [site.site_id, first, last])
+        self.connection.execute("DROP VIEW forecasts")
+        self.connection.execute("CREATE TEMP VIEW forecasts AS SELECT * FROM noches")
+        self.wind = wind_correction(root)
+
+    def frame(self, day: dt.datetime, site: Site):
+        return self._frames.get(day) or night_for(day, site)
+
+
+def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None, *,
+           formula: str | None = None, sources: Sources | None = None) -> NightReport:
+    """Build the operational report for the night beginning on `day`.
+
+    `formula`: `rooflayers.FORMULA_CURRENT` o `FORMULA_LAYERS`; sin decir nada, la que
+    se publica (`rooflayers.PUBLISHED_FORMULA`). Si la de capas no se puede usar
+    esta noche, sale ENTERA la vigente con un AVISO: nunca una mezcla.
+    """
     day = day or dt.datetime.now(dt.timezone.utc)
-    night = night_for(day, site)
+    now = sources.now if sources else dt.datetime.now(dt.timezone.utc)
+    night = sources.frame(day, site) if sources else night_for(day, site)
+    warning = None
+    if (formula or rooflayers.published_formula()) == rooflayers.FORMULA_LAYERS:
+        try:
+            return _layers_report(night, now, site, root, sources)
+        except rooflayers.Unavailable as reason:
+            warning = f"la fórmula de capas no se ha podido usar esta noche: {reason}"
+        except Exception as error:          # noqa: BLE001 -- la vigente no depende de ella
+            logger.exception("formula de capas: fallo inesperado, sale la vigente")
+            warning = ("la fórmula de capas no se ha podido usar esta noche: fallo "
+                       f"interno ({type(error).__name__})")
     calibrator = load_calibrator()
-    now = dt.datetime.now(dt.timezone.utc)
 
     # Primero el modelo con el que se calibro. Hasta el 2026-08-28 esto no se
     # comprobaba y el producto llevaba consumiendo `ecmwf_ifs` mientras la curva
@@ -291,6 +357,7 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None) -> Ni
     wanted = calibrator.trained_on_model if calibrator else None
     cloud_model = wanted
     cloud_truth = getattr(calibrator, "truth", "fotometro") if calibrator else None
+    shared = {"connection": sources.connection} if sources else {}
     rows = []
     # WEATHERNEXT, PARA LAS NOCHES DE DESPUES. Decidido el 25-09-2026 con el
     # examen del 18-09-2026 delante: calibrado, bate al ECMWF calibrado a 1-5
@@ -299,19 +366,21 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None) -> Ni
     # de WeatherNext (unas 7 h de retraso) casi siempre cae en dia 0. Su curva
     # es contra el FOTOMETRO, no contra el techo -- con el techo solo hay ~20
     # noches -- y la noche lo declara en `cloud_truth`.
-    wn_calibrator = _weathernext_calibrator(night, now, site, root)
+    wn_calibrator = _weathernext_calibrator(night, now, site, root, sources)
     if wn_calibrator is not None:
         rows = [r for r in _forecast_rows(site, night.window_start, night.window_end,
-                                          root, WEATHERNEXT_MODEL)
+                                          root, WEATHERNEXT_MODEL, **shared)
                 if r[7] is not None and int(r[7]) // 24 in WEATHERNEXT_LEAD_DAYS]
         if rows:
             calibrator, cloud_model, cloud_truth = (
                 wn_calibrator, WEATHERNEXT_MODEL, "fotometro")
     if not rows:
-        rows = _forecast_rows(site, night.window_start, night.window_end, root, wanted)
+        rows = _forecast_rows(site, night.window_start, night.window_end, root, wanted,
+                              **shared)
+    plan_b = not wanted or not rows
     mismatch = None
     if wanted and not rows:
-        rows = _forecast_rows(site, night.window_start, night.window_end, root)
+        rows = _forecast_rows(site, night.window_start, night.window_end, root, **shared)
         if rows:
             mismatch = wanted
     times = [r[0] for r in rows]
@@ -333,7 +402,7 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None) -> Ni
     #
     # No se aplica hasta que hay pares suficientes (`wind_correction` decide), y
     # mientras tanto el factor es 1,0 y el aviso sigue en pie.
-    correccion = wind_correction(root)
+    correccion = sources.wind if sources else wind_correction(root)
     factor = float(correccion.get("factor", 1.0) or 1.0)
 
     hours: list[HourForecast] = []
@@ -384,6 +453,8 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None) -> Ni
         note += ("\n  AVISO: se calibró con " + mismatch + " y esta noche no hay "
                  "nubes de ese modelo, así que la curva se está aplicando a "
                  "otro. La probabilidad vale menos de lo que dice el BSS.")
+    if warning:
+        note += "\n  AVISO: " + warning + ". Sale la fórmula vigente."
 
     return NightReport(
         night=night.night.date(),
@@ -398,12 +469,82 @@ def report(day: dt.datetime | None = None, site: Site = NERPIO, root=None) -> Ni
         dawn_astronomical=night.dawn_astronomical,
         curve_model=getattr(calibrator, "trained_on_model", None) if calibrator else None,
         curve_fitted_at=getattr(calibrator, "fitted_at", None) if calibrator else None,
+        formula_warning=warning,
+        cloud_from_plan_b=plan_b,
     )
 
 
-def _weathernext_calibrator(night, now: dt.datetime, site: Site, root=None):
+def _layers_report(night, now: dt.datetime, site: Site, root=None,
+                   sources: Sources | None = None) -> NightReport:
+    """La noche con la formula de capas. `rooflayers.Unavailable` si no se puede.
+
+    Esta noche y las siguientes usan la MISMA magnitud, P(techo abierto): aqui no
+    hay curva del fotometro ni WeatherNext.
+    """
+    if night.window_start is None or night.window_end is None:
+        raise rooflayers.Unavailable("no hay ocaso ni orto que la acoten")
+    tonight = sources.frame(now, site) if sources else night_for(now, site)
+    lead_days = (night.night.date() - tonight.night.date()).days
+    found = rooflayers.night_layers(night.window_start, night.window_end, lead_days, now,
+                                    root, site, sources.inputs if sources else None)
+    safety = _safety_rows(sources.connection if sources else connect(root), site,
+                          night.window_start, night.window_end)
+    warning = None
+    if found.missing:
+        warning = (f"a la fórmula de capas le falta {', '.join(found.missing)}: sale el ajuste "
+                   f"hecho con los otros tres modelos")
+    skill = found.fit.skill(lead_days)
+    note = (f"probabilidad calibrada contra el techo real con la fórmula de capas (nube baja, "
+            f"media y alta de {len(found.models)} modelos, lluvia y viento): "
+            f"{found.fit.nights} noches"
+            + (f" (Brier hora a hora sobre climatología, fuera de muestra: {skill * 100:+.1f} %)"
+               if skill is not None else ""))
+    if warning:
+        note += "\n  AVISO: " + warning + "."
+    return NightReport(
+        night=night.night.date(),
+        site=site.name,
+        hours=layer_hours(found, safety, now, site),
+        moon_illumination=moon_illumination(night.dusk_astronomical or night.night),
+        dark_hours=night.dark_hours,
+        calibration_note=note,
+        cloud_model=found.cloud_model,
+        cloud_truth=found.fit.truth,
+        dusk_astronomical=night.dusk_astronomical,
+        dawn_astronomical=night.dawn_astronomical,
+        curve_model=found.cloud_model,
+        curve_fitted_at=found.fit.fitted_at,
+        formula=rooflayers.FORMULA_LAYERS,
+        formula_warning=warning,
+    )
+
+
+def layer_hours(found, safety: dict, now: dt.datetime, site: Site = NERPIO) -> list[HourForecast]:
+    """Las horas de la noche con la formula de capas y sus puertas. `safety` son las
+    filas de `_safety_rows`: de ahi salen la lluvia prevista y el CAPE; la racha es la
+    MISMA que entro en la formula, sin el factor de viento."""
+    moon = {p.t_utc: p for p in moon_positions([h.t_utc for h in found.hours], site)}
+    hours = []
+    for h in found.hours:
+        _wind, _gust, precipitation, probability, cape, _model, rain_model = safety.get(
+            h.t_utc, (None,) * 7)
+        verdict = evaluate(
+            t_utc=h.t_utc, hours_ahead=max(0.0, (h.t_utc - now).total_seconds() / 3600),
+            gust=h.gust, precipitation=precipitation,
+            precipitation_probability=probability if probability is not None else h.rain,
+            cape=cape, precipitation_model=rain_model, weather_in_probability=True)
+        hours.append(HourForecast(
+            t_utc=h.t_utc, cloud_total=h.cloud_total, clear_probability=h.probability,
+            usable_probability=probability_usable(h.probability, verdict),
+            moon_altitude=moon[h.t_utc].altitude, safety=verdict, calibrated=True,
+            cloud_model=found.cloud_model, culprit=h.culprit))
+    return hours
+
+
+def _weathernext_calibrator(night, now: dt.datetime, site: Site, root=None,
+                            sources: Sources | None = None):
     """WeatherNext's own curve for a night after tonight, or None."""
-    if night.night == night_for(now, site).night:
+    if night.night == (sources.frame(now, site) if sources else night_for(now, site)).night:
         return None
     curve = Calibrator.load(model_path(WEATHERNEXT_MODEL, root))
     if curve is None or curve.trained_on_model != WEATHERNEXT_MODEL:

@@ -296,6 +296,36 @@ NIGHT_SCORE_SCHEMA = pa.schema(
         # forma de saber manana cuanto abrieron hoy.
         pa.field("table_seen_utc", pa.timestamp("s", tz="UTC")),
         pa.field("table_json", pa.string()),
+        # Lo que decian las dos formulas del techo de 0 a 4 dias antes, este publicada
+        # la que este (23-12-2026): `formulashadow.issued`.
+        pa.field("shadow_json", pa.string()),
+        pa.field("pipeline_version", pa.string()),
+    ]
+)
+
+# La sombra (23-12-2026, `formulashadow.py`): lo que dice CADA formula de P(techo
+# abierto) en cada pasada de prevision, para las noches 0 a 4, sea cual sea la que se
+# publica. `date` es la noche.
+FORMULA_SHADOW_SCHEMA = pa.schema(
+    [
+        pa.field("site_id", pa.string()),
+        pa.field("date", pa.date32()),
+        pa.field("computed_utc", pa.timestamp("s", tz="UTC")),
+        pa.field("lead_days", pa.int16()),               # 0 esta noche ... 4
+        pa.field("formula", pa.string()),                # la pedida: 'vigente' | 'capas'
+        pa.field("formula_used", pa.string()),           # la que contesto
+        pa.field("published", pa.bool_()),               # si era la que se publicaba
+        pa.field("reason", pa.string()),                 # por que cayo o que le faltaba
+        pa.field("p_open", pa.float32()),
+        pa.field("open", pa.bool_()),
+        pa.field("window_from", pa.timestamp("s", tz="UTC")),
+        pa.field("window_to", pa.timestamp("s", tz="UTC")),
+        pa.field("expected_h", pa.float32()),
+        pa.field("truth_curve", pa.string()),            # 'techo' | 'fotometro'
+        pa.field("cloud_model", pa.string()),
+        pa.field("curve_fitted", pa.string()),
+        pa.field("hours_json", pa.string()),             # t, nube, p, p_util, seguro, limita
+        pa.field("retrieved_at", pa.timestamp("s", tz="UTC")),
         pa.field("pipeline_version", pa.string()),
     ]
 )
@@ -335,6 +365,7 @@ CURVE_DECISION_SCHEMA = pa.schema(
 SCHEMAS["night_publications"] = NIGHT_PUBLICATION_SCHEMA
 SCHEMAS["night_scores"] = NIGHT_SCORE_SCHEMA
 SCHEMAS["curve_decisions"] = CURVE_DECISION_SCHEMA
+SCHEMAS["formula_shadow"] = FORMULA_SHADOW_SCHEMA
 
 
 # --- Lo que hace que una fila sea una fila -----------------------------------
@@ -358,6 +389,8 @@ CLAVES_OBLIGATORIAS = {
     "night_publications": ("site_id", "date", "published_utc", "source"),
     "night_scores": ("site_id", "date", "scored_utc", "origin"),
     "curve_decisions": ("site_id", "date", "decided_utc", "curve", "decision"),
+    "formula_shadow": ("site_id", "date", "computed_utc", "lead_days", "formula",
+                       "formula_used", "p_open"),
 }
 
 # `member` es NULL en las pasadas deterministas y `lead_h` puede faltar: son

@@ -27,9 +27,11 @@ import statistics
 from pathlib import Path
 
 from .advice import Conditions, evaluate as evaluate_advice
+from . import rooflayers
 from .roofcalibration import load_calibrator
 from .ephem import moon_illumination, moon_positions, night_for
 from .extinction import evaluate as evaluate_transparency
+from .gates import GUST_EXTREME
 from .numeros import finito, volcar
 from .queries import DATA_ROOT, night_inputs, night_series
 from .seeing import integrate
@@ -159,6 +161,31 @@ WEATHERNEXT_CITATION = (
     "only and is not intended, validated, or approved for real world use.")
 
 
+# La de Open-Meteo, que con la formula de capas pasa a ser la fuente del veredicto:
+# su licencia (CC BY 4.0) pide credito y enlace.
+OPEN_METEO_TERMS_URL = "https://open-meteo.com/en/licence"
+OPEN_METEO_CITATION = (
+    "Weather data by Open-Meteo.com (CC BY 4.0, " + OPEN_METEO_TERMS_URL + "): modelos ECMWF IFS, "
+    "NOAA GFS, DWD ICON y Météo-France, combinados y modificados por CabraSpace.")
+
+
+def _atribucion_capas(salidas: list[dict]) -> list[dict]:
+    """Con la formula de capas, el veredicto es de los modelos de Open-Meteo. WeatherNext
+    queda para la lluvia y el marcador, salvo que alguna noche haya caido a la vigente y
+    salga de el: entonces su entrada es la de siempre."""
+    weathernext = dict(_atribucion()[0])
+    if not any((n["modelo_nubes"] or "").startswith("weathernext") for n in salidas):
+        weathernext["uso"] = ("cuando su pasada es la mas reciente, la lluvia de las puertas de "
+                              "seguridad; y la comparación con las demás fórmulas. No da la "
+                              "probabilidad de ninguna noche publicada. No se publican sus "
+                              "valores: solo lo derivado de ellos.")
+    return [{"fuente": "Open-Meteo (ECMWF IFS, NOAA GFS, DWD ICON y Météo-France)",
+             "uso": ("la probabilidad de techo abierto de las noches con la fórmula de capas: "
+                     "nube baja, media y alta, probabilidad de lluvia y racha."),
+             "cita": OPEN_METEO_CITATION,
+             "terminos": OPEN_METEO_TERMS_URL}, weathernext]
+
+
 def _atribucion() -> list[dict]:
     return [{"fuente": "WeatherNext 3 (Google DeepMind), vía Google Earth Engine",
              "uso": ("probabilidad de cielo despejado de las noches siguientes a la "
@@ -188,7 +215,29 @@ CAMPOS_HORA = {
 }
 
 
-def _definicion_probabilidad(truth: str | None = None) -> str:
+def _campos_hora_capas() -> dict:
+    """Los mismos campos cuando se publica la formula de capas (`rooflayers.py`). Una
+    noche que haya caido a la vigente lo dice en su `formula`."""
+    return {**CAMPOS_HORA,
+            "p_despejado": ("Nombre de legado, se mantiene porque la web lo lee. Es la "
+                            "probabilidad de esa noche, sea cual sea su verdad terreno (ver "
+                            "`verdad_terreno` y `formula` de la noche). Con la fórmula de capas "
+                            "es P(techo abierto) TODAS las noches, igual a `p_techo_abierto`."),
+            "p_techo_abierto": ("Probabilidad de que el techo de AstroCamp esté ABIERTO a esa "
+                                "hora, ajustada contra el techo real. Con la fórmula de capas ya "
+                                "cuenta la nube por capas, la lluvia y el viento previstos."),
+            "p_utilizable": ("La probabilidad de arriba, y cero si una puerta de seguridad (lluvia, "
+                             "tormenta o viento de temporal) la bloquea. Con la fórmula de capas el "
+                             "viento y la probabilidad de lluvia no vuelven a descontar, porque ya "
+                             "van dentro; solo un riesgo de tormenta en vigilancia la multiplica por "
+                             "0,85. Con la vigente, cada riesgo en vigilancia."),
+            "limita": ("Lo que más resta a esa hora: la puerta que la cierra o, si la "
+                       "probabilidad no llega al 50 %, la causa que más pesa en la fórmula "
+                       "(nubes, lluvia o viento).")}
+
+
+def _definicion_probabilidad(truth: str | None = None,
+                             formula: str = rooflayers.FORMULA_CURRENT) -> str:
     """Que significa EXACTAMENTE el numero, y depende de contra que se calibro.
 
     Con la curva del techo (roofcalibration.py) la probabilidad por hora ES la
@@ -196,6 +245,15 @@ def _definicion_probabilidad(truth: str | None = None) -> str:
     fotometro es la de cielo despejado, y decir "no de que abran" era cierto.
     Un mismo texto para las dos seria falso en una.
     """
+    if formula == rooflayers.FORMULA_LAYERS:
+        return ("Probabilidad de que el techo de AstroCamp esté ABIERTO a esa hora, "
+                "ajustada contra lo que el observatorio hizo de verdad, dadas la nube "
+                "baja, media y alta (media de varios modelos), la lluvia y el viento "
+                "previstos. Es la misma magnitud para esta noche y para las siguientes. "
+                "El viento ya está dentro: baja la probabilidad y solo cierra la hora por "
+                "sí mismo si es de temporal. La lluvia prevista sí la cierra. Para la "
+                "noche se toma la hora más floja de la mejor ventana de DOS horas "
+                "seguidas: una sola hora buena a las 03 no abre una noche.")
     comun = (" Por hora se multiplica por 0,85 por cada riesgo en vigilancia, y es "
              "cero si una puerta de seguridad la bloquea. Para la noche se toma la "
              "hora más floja de la mejor ventana de DOS horas seguidas: una sola "
@@ -337,12 +395,17 @@ def _night(day: dt.datetime, site: Site, root=None, *,
         # Que significa EXACTAMENTE la probabilidad de arriba, dentro del JSON:
         # sin esto, "probabilidad de que la noche sea utilizable" se lee como
         # "probabilidad de que abran el techo", y no es eso.
-        "probabilidad_definicion": _definicion_probabilidad(night_report.cloud_truth),
+        "probabilidad_definicion": _definicion_probabilidad(night_report.cloud_truth,
+                                                            night_report.formula),
         # De que modelo sale la nube de ESTA noche y contra que se calibro: a
         # partir de manana puede ser WeatherNext contra el fotometro, y hoy el
         # ECMWF contra el techo. Dos noches, dos significados de "probabilidad".
         "modelo_nubes": night_report.cloud_model,
         "verdad_terreno": night_report.cloud_truth,
+        # Que formula dio la probabilidad de ESTA noche (`rooflayers.FORMULAS`) y, si
+        # se queria la de capas y no se pudo o le falta un modelo, por que.
+        "formula": night_report.formula,
+        "formula_aviso": night_report.formula_warning,
         "mejor_ventana": ({"desde": window[0].isoformat(),
                            "hasta": window[1].isoformat(),
                            "p_media": round(window[2], 3)} if window else None),
@@ -989,6 +1052,45 @@ def _curva_techo_publicada(calibrator) -> dict | None:
     }
 
 
+def _formula_capas_publicada(fitted) -> dict | None:
+    """Los coeficientes de la formula de capas y con que se ajustaron."""
+    if fitted is None:
+        return None
+    return {
+        "ajustada_el": fitted.fitted_at,
+        "noches": fitted.nights,
+        "horas": fitted.hours,
+        "desde": fitted.first_night,
+        "hasta": fitted.last_night,
+        "variables": list(fitted.variables),
+        "coeficientes": {k: [round(v, 3) for v in w] for k, w in fitted.coefficients.items()},
+        "fuera_de_muestra": fitted.out_of_sample,
+    }
+
+
+def _avisos_formula_capas(fitted, salidas: list[dict]) -> list[str]:
+    """Los avisos cuando se publica la formula de capas: que es, y que noches no la llevan."""
+    avisos = []
+    if fitted is not None:
+        nota = fitted.out_of_sample.get("0")
+        avisos.append(
+            f"La probabilidad sale de la fórmula de capas: nube baja, media y alta de "
+            f"cuatro modelos, lluvia y viento, ajustada contra el techo real con "
+            f"{fitted.nights} noches ({fitted.first_night} a {fitted.last_night})"
+            + (f"; hora a hora y fuera de muestra, Brier {nota['brier']:.3f} contra "
+               f"{nota['climatology']:.3f} de decir siempre la media" if nota else "")
+            + "."
+            + ("" if fitted.covers_a_year else " Aún no ha visto un año entero: en las "
+               "estaciones que le faltan es una extrapolación."))
+        avisos.append("Con la fórmula de capas el viento no cierra la hora por sí mismo: ya baja "
+                      "la probabilidad, con la racha prevista sin corregir. Solo la cierra por "
+                      f"encima de {GUST_EXTREME * 3.6:.0f} km/h.")
+    for noche in salidas:
+        if noche.get("formula_aviso"):
+            avisos.append(f"Noche del {noche['noche']}: {noche['formula_aviso']}.")
+    return avisos
+
+
 def _avisos_curva_techo(calibrator) -> list[str]:
     """Lo que hay que saber de la curva del techo, con la nota de las 60 noches
     DENTRO del producto: el dia que se cumpla lo dira el propio JSON."""
@@ -1037,15 +1139,23 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
             salidas.append(noche)
 
     avisos = []
-    if calibrator is None:
+    # Con la formula de capas, `confianza` describe esa. Si TODAS las noches han caido
+    # a la vigente, lo que se ha publicado es la vigente, y es la que se describe.
+    capas = any(n.get("formula") == rooflayers.FORMULA_LAYERS for n in salidas)
+    # Una noche que cayo a la vigente lleva los avisos de la vigente, aunque otra no.
+    vigente = not capas or any(n.get("formula") != rooflayers.FORMULA_LAYERS for n in salidas)
+    ajuste = rooflayers.LayersFit.load(rooflayers.path_for(root)) if capas else None
+    if rooflayers.published_formula() == rooflayers.FORMULA_LAYERS:
+        avisos.extend(_avisos_formula_capas(ajuste, salidas))
+    if calibrator is None and vigente:
         avisos.append("La probabilidad NO está calibrada: es la salida cruda "
                       "del modelo, que aquí es peor que la climatología.")
-    else:
+    elif vigente:
         avisos.extend(_avisos_curva_techo(calibrator))
         # El aviso del desajuste de modelo viaja tal cual: si la curva se esta
         # aplicando a otro proveedor, quien lea el JSON tiene que enterarse.
         for linea in report(now, site, root).calibration_note.splitlines():
-            if "AVISO" in linea:
+            if "AVISO" in linea and "fórmula de capas" not in linea:
                 avisos.append(linea.strip())
     avisos.append("El seeing es experimental y sin calibrar con FWHM local: se "
                   "publica en terciles, nunca en arcosegundos sueltos.")
@@ -1054,7 +1164,7 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
     # es exactamente el sentido en el que una puerta no puede fallar en
     # silencio, asi que se publica.
     viento = wind_correction()
-    if not viento.get("applied") and viento.get("bias") is not None:
+    if vigente and not viento.get("applied") and viento.get("bias") is not None:
         avisos.append(
             f"La puerta de viento NO está calibrada y el modelo se queda CORTO: "
             f"sobre {viento['n']} horas medidas contra la estacion del sitio "
@@ -1086,6 +1196,9 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
         avisos.append("No hay previsión de racha, CAPE ni precipitación para "
                       "esta noche: las puertas de seguridad no han podido "
                       "comprobar nada y el veredicto de abrir solo mira nubes.")
+    elif capas:
+        avisos.append("Las puertas de lluvia y de tormenta salen de %s."
+                      % ", ".join(fuentes))
     elif calibrator and fuentes != [calibrator.trained_on_model]:
         avisos.append("La racha, el CAPE y la lluvia salen de %s, no de la "
                       "malla con la que se calibró la nube (%s): son umbrales "
@@ -1103,8 +1216,8 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
         },
         "noches": salidas,
         # Que es cada probabilidad de `noches[].horas[]`, dentro del JSON (M8).
-        "campos_hora": CAMPOS_HORA,
-        "atribucion": _atribucion(),
+        "campos_hora": _campos_hora_capas() if capas else CAMPOS_HORA,
+        "atribucion": _atribucion_capas(salidas) if capas else _atribucion(),
         # Lo que los sensores del sitio dicen AHORA. No es prevision y no se
         # mezcla con ella: va con su antiguedad delante para que la pagina
         # pueda apagar un numero viejo en vez de ensenarlo como si fuera de
@@ -1114,6 +1227,9 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
         # para dibujar CUALQUIER objeto del catalogo sin recalcular nada.
         "cupula": _cupula(site),
         "confianza": {
+            # Que formula se ha pedido publicar; cada noche dice en `formula` la que lleva.
+            "formula": rooflayers.published_formula(),
+            "formula_capas": _formula_capas_publicada(ajuste),
             "calibrado": calibrator is not None,
             # Contra QUE se calibro: "techo" es el estado real de los techos de
             # Nerpio; "fotometro" es el residuo contra el modelo de cielo (que
@@ -1131,7 +1247,23 @@ def build(site: Site = NERPIO, *, nights: int = 2, root=None) -> dict:
             # cielo de aqui se ha oscurecido 0,56 mag desde 2019.
             "suelo_cielo": _suelo_publicado(),
             "avisos": avisos,
+            # Con la formula de capas, `curva_techo` sigue siendo la de respaldo (la
+            # vigente) y estos campos pasan a describir la que da los numeros.
+            **(_confianza_capas(ajuste, salidas) if capas and ajuste else {}),
         },
+    }
+
+
+def _confianza_capas(fitted, salidas: list[dict]) -> dict:
+    skill = fitted.skill(0)
+    return {
+        "calibrado": True,
+        "verdad_terreno": fitted.truth,
+        "pares_de_entrenamiento": fitted.hours,
+        "bss_sobre_climatologia": round(skill, 3) if skill is not None else None,
+        "modelo_calibrado": next(n["modelo_nubes"] for n in salidas
+                                 if n.get("formula") == rooflayers.FORMULA_LAYERS),
+        "curva_ajustada_el": fitted.fitted_at,
     }
 
 

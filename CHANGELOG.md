@@ -12,6 +12,20 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 23-12-2026 — La fórmula de capas, en la sombra
+
+**Cambio.** Una fórmula nueva para P(techo abierto): nube baja, media y alta de cuatro
+modelos, lluvia y viento, ajustada contra el techo (`rooflayers.py`). NO se publica: el
+interruptor `rooflayers.PUBLISHED_FORMULA` sigue en `vigente` y `noche.json` sale igual
+salvo los campos nuevos `formula`, `formula_aviso` (cada noche) y `confianza.formula`,
+`confianza.formula_capas`. El trabajo nuevo `sombra` archiva las dos fórmulas para las
+noches 0 a 4 en `formula_shadow`, y la nota diaria las puntúa (`salud.formulas`).
+
+**Medido** (27-10 a 22-12, prequencial, contra lo publicado): hora a hora el mismo día,
+Brier 0,093 contra 0,141 (−0,048 [−0,088, −0,014]). Por noche y la víspera sale mejor,
+pero dentro del ruido. Informe, límites y cómo se enciende:
+`docs/formula_capas_2026-12.md`. Tests: `tests/test_formula_capas.py`.
+
 ## 27-10-2026 (3) — M9: los terciles del seeing salen del propio modelo y se recalculan solos
 
 **Medido.** El seeing previsto va de 0,91" a 1,49" en 62 noches (26-08 a 26-10):
