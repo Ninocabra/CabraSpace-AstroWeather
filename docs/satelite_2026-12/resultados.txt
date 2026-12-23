@@ -1,0 +1,356 @@
+# measure
+HORAS OSCURAS 1182, 2026-08-28 a 2026-12-22
+cobertura: {'open': 852, 'sat_clear': 1182, 't2_fotometro': 1042, 't2_cloudwatcher': 842}
+
+1) contra el TECHO
+   n=725 h, 105 noches, verdad positiva 0.67
+   satelite                   kappa +0.568 [+0.424, +0.690]  acierto 0.818  dice bien y no 90 h, mal y si 42 h
+   fotometro                  kappa +0.335 [+0.229, +0.435]  acierto 0.749  dice bien y no 163 h, mal y si 19 h  | satelite - este +0.234 [+0.078, +0.395]
+   CloudWatcher               kappa +0.907 [+0.851, +0.952]  acierto 0.960  dice bien y no 27 h, mal y si 2 h  | satelite - este -0.339 [-0.466, -0.229]
+   el satelite en TODAS las horas con techo, haya o no fotometro:
+   n=852 h, 111 noches, verdad positiva 0.61
+   satelite                   kappa +0.502 [+0.373, +0.627]  acierto 0.776  dice bien y no 141 h, mal y si 50 h
+   y solo en las horas en que el fotometro no dio dato:
+   n=115 h, 47 noches, verdad positiva 0.34
+   satelite                   kappa +0.165 [-0.023, +0.443]  acierto 0.539  dice bien y no 45 h, mal y si 8 h
+
+2) contra el CLOUDWATCHER
+   n=728 h, 105 noches, verdad positiva 0.70
+   satelite                   kappa +0.616 [+0.478, +0.736]  acierto 0.845  dice bien y no 68 h, mal y si 45 h
+   fotometro                  kappa +0.362 [+0.244, +0.476]  acierto 0.776  dice bien y no 141 h, mal y si 22 h  | satelite - este +0.254 [+0.098, +0.418]
+   el satelite en TODAS las horas con CloudWatcher:
+   n=842 h, 111 noches, verdad positiva 0.66
+   satelite                   kappa +0.548 [+0.419, +0.673]  acierto 0.806  dice bien y no 110 h, mal y si 53 h
+
+3) controles contra el techo (satelite)
+   noches barajadas: kappa +0.001 [-0.156, +0.180]
+   con el satelite desplazado n horas (mismas horas en todos): {-3: 0.482, -2: 0.53, -1: 0.565, 0: 0.532, 1: 0.459, 2: 0.399, 3: 0.38} n=368 h
+   n=708 h, 109 noches, verdad positiva 0.61
+   sin desfase                kappa +0.515 [+0.378, +0.639]  acierto 0.782  dice bien y no 116 h, mal y si 38 h
+   satelite 1 h antes         kappa +0.548 [+0.409, +0.672]  acierto 0.795  dice bien y no 105 h, mal y si 40 h  | sin desfase - este -0.033 [-0.068, +0.001]
+   satelite 1 h despues       kappa +0.436 [+0.289, +0.566]  acierto 0.749  dice bien y no 133 h, mal y si 45 h  | sin desfase - este +0.080 [+0.042, +0.122]
+
+4) otras huellas (NO deciden; `sat` se fijo antes por geometria)
+   n=852 h, 111 noches, verdad positiva 0.61
+   sat                        kappa +0.502 [+0.366, +0.623]  acierto 0.776  dice bien y no 141 h, mal y si 50 h
+   sat_low                    kappa +0.514 [+0.383, +0.636]  acierto 0.779  dice bien y no 132 h, mal y si 56 h  | sat - este -0.012 [-0.041, +0.011]
+   sat_mid                    kappa +0.502 [+0.367, +0.626]  acierto 0.776  dice bien y no 140 h, mal y si 51 h  | sat - este -0.001 [-0.011, +0.009]
+   sat_high                   kappa +0.514 [+0.376, +0.636]  acierto 0.782  dice bien y no 140 h, mal y si 46 h  | sat - este -0.012 [-0.029, +0.008]
+   sat_pixel                  kappa +0.536 [+0.402, +0.649]  acierto 0.784  dice bien y no 109 h, mal y si 75 h  | sat - este -0.034 [-0.087, +0.016]
+   sat_south                  kappa +0.553 [+0.430, +0.663]  acierto 0.788  dice bien y no 88 h, mal y si 93 h  | sat - este -0.052 [-0.136, +0.019]
+   sat_25km                   kappa +0.551 [+0.426, +0.673]  acierto 0.792  dice bien y no 110 h, mal y si 67 h  | sat - este -0.049 [-0.111, -0.002]
+
+5) por tipo de nube prevista (ECMWF 9 km, D0), contra el techo
+  despejado
+   n=334 h, 62 noches, verdad positiva 0.92
+   satelite                   kappa +0.486 [+0.159, +0.788]  acierto 0.943  dice bien y no 16 h, mal y si 3 h
+   fotometro                  kappa +0.133 [-0.023, +0.334]  acierto 0.895  dice bien y no 22 h, mal y si 13 h  | satelite - este +0.353 [+0.117, +0.602]
+   n=362 h, 66 noches, verdad positiva 0.90
+   satelite (todas sus horas) kappa +0.457 [+0.208, +0.715]  acierto 0.925  dice bien y no 24 h, mal y si 3 h
+  bajas
+   n=199 h, 32 noches, verdad positiva 0.31
+   satelite                   kappa +0.356 [+0.173, +0.583]  acierto 0.638  dice bien y no 71 h, mal y si 1 h
+   fotometro                  kappa +0.294 [+0.148, +0.452]  acierto 0.598  dice bien y no 77 h, mal y si 3 h  | satelite - este +0.062 [-0.062, +0.221]
+   n=262 h, 38 noches, verdad positiva 0.26
+   satelite (todas sus horas) kappa +0.293 [+0.142, +0.458]  acierto 0.592  dice bien y no 106 h, mal y si 1 h
+  medias
+   n=14 h, 7 noches, verdad positiva 0.29
+   satelite                   kappa +0.837 [+0.500, +1.000]  acierto 0.929  dice bien y no 1 h, mal y si 0 h
+   fotometro                  kappa -0.094 [-0.500, +0.118]  acierto 0.286  dice bien y no 9 h, mal y si 1 h  | satelite - este +0.931 [+0.762, +1.047]
+   n=16 h, 9 noches, verdad positiva 0.31
+   satelite (todas sus horas) kappa +0.862 [+0.560, +1.000]  acierto 0.938  dice bien y no 1 h, mal y si 0 h
+  altas
+   n=190 h, 44 noches, verdad positiva 0.58
+   satelite                   kappa +0.528 [+0.346, +0.693]  acierto 0.758  dice bien y no 8 h, mal y si 38 h
+   fotometro                  kappa +0.217 [+0.062, +0.402]  acierto 0.658  dice bien y no 63 h, mal y si 2 h  | satelite - este +0.311 [+0.035, +0.542]
+   n=212 h, 47 noches, verdad positiva 0.58
+   satelite (todas sus horas) kappa +0.487 [+0.319, +0.659]  acierto 0.736  dice bien y no 10 h, mal y si 46 h
+  todo menos bajas
+   n=538 h, 89 noches, verdad positiva 0.78
+   satelite                   kappa +0.655 [+0.476, +0.790]  acierto 0.877  dice bien y no 25 h, mal y si 41 h
+   fotometro                  kappa +0.201 [+0.069, +0.336]  acierto 0.796  dice bien y no 94 h, mal y si 16 h  | satelite - este +0.454 [+0.257, +0.630]
+   n=590 h, 95 noches, verdad positiva 0.77
+   satelite (todas sus horas) kappa +0.613 [+0.458, +0.743]  acierto 0.858  dice bien y no 35 h, mal y si 49 h
+  que hizo el techo segun lo que dice el satelite (1 = limpio):
+                     horas  noches  techo_abierto
+forecast  sat_clear                              
+altas     0.0          124      35           0.37
+          1.0           88      32           0.89
+bajas     0.0           88      20           0.01
+          1.0          174      30           0.39
+despejado 0.0           16      10           0.19
+          1.0          346      62           0.93
+medias    0.0           10       5           0.00
+          1.0            6       4           0.83
+
+6) Luna, contra el techo
+  con Luna sobre el horizonte: techo conocido 388 h, fotometro 502 h, satelite 563 h
+   n=347 h, 71 noches, verdad positiva 0.61
+   satelite                   kappa +0.517 [+0.320, +0.689]  acierto 0.781  dice bien y no 55 h, mal y si 21 h
+   fotometro                  kappa +0.352 [+0.208, +0.495]  acierto 0.718  dice bien y no 80 h, mal y si 18 h  | satelite - este +0.165 [-0.027, +0.351]
+  sin Luna: techo conocido 464 h, fotometro 540 h, satelite 619 h
+   n=390 h, 78 noches, verdad positiva 0.70
+   satelite                   kappa +0.604 [+0.415, +0.763]  acierto 0.841  dice bien y no 41 h, mal y si 21 h
+   fotometro                  kappa +0.287 [+0.122, +0.471]  acierto 0.764  dice bien y no 91 h, mal y si 1 h  | satelite - este +0.317 [+0.074, +0.548]
+
+7) como probabilidad: curva ajustada cada noche solo con las anteriores
+   n=582 h, 85 noches, verdad positiva 0.63
+   satelite (fraccion)                Brier 0.1438  AUC 0.843  media 0.68
+   satelite (si/no)                   Brier 0.1652  AUC 0.721  media 0.69  | este - satelite (fraccion) +0.0214 [+0.014, +0.028]
+   fotometro (si/no)                  Brier 0.2100  AUC 0.603  media 0.70  | este - satelite (fraccion) +0.0662 [+0.030, +0.103]
+   CloudWatcher (si/no)               Brier 0.0420  AUC 0.918  media 0.64  | este - satelite (fraccion) -0.1018 [-0.139, -0.070]
+   frecuencia                         Brier 0.2479  AUC 0.459  media 0.72  | este - satelite (fraccion) +0.1041 [+0.068, +0.143]
+
+8) combinaciones sin ajustar nada: limpio solo si los dos lo dicen
+  contra open
+   n=737 h, 105 noches, verdad positiva 0.66
+   satelite Y fotometro       kappa +0.590 [+0.465, +0.693]  acierto 0.818  dice bien y no 76 h, mal y si 58 h
+   satelite                   kappa +0.562 [+0.418, +0.689]  acierto 0.813  dice bien y no 96 h, mal y si 42 h  | satelite Y fotometro - este +0.027 [-0.018, +0.073]
+   fotometro                  kappa +0.333 [+0.227, +0.433]  acierto 0.742  dice bien y no 171 h, mal y si 19 h  | satelite Y fotometro - este +0.257 [+0.129, +0.389]
+  contra t2_cloudwatcher
+   n=728 h, 105 noches, verdad positiva 0.70
+   satelite Y fotometro       kappa +0.624 [+0.497, +0.727]  acierto 0.841  dice bien y no 52 h, mal y si 64 h
+   satelite                   kappa +0.616 [+0.478, +0.736]  acierto 0.845  dice bien y no 68 h, mal y si 45 h  | satelite Y fotometro - este +0.008 [-0.039, +0.057]
+   fotometro                  kappa +0.362 [+0.244, +0.476]  acierto 0.776  dice bien y no 141 h, mal y si 22 h  | satelite Y fotometro - este +0.262 [+0.121, +0.406]
+
+9) la mascara mas los tres canales de la imagen de niebla (ajuste noche a noche)
+  contra open
+   n=707 h, 91 noches, verdad positiva 0.57
+   mascara                            Brier 0.1718  AUC 0.807  media 0.64
+   mascara + niebla                   Brier 0.1521  AUC 0.841  media 0.60  | este - mascara -0.0197 [-0.032, -0.008]
+   n=707 h, 91 noches, verdad positiva 0.57
+   mascara + niebla           kappa +0.538 [+0.421, +0.655]  acierto 0.781  dice bien y no 122 h, mal y si 33 h
+   mascara                    kappa +0.466 [+0.335, +0.599]  acierto 0.748  dice bien y no 140 h, mal y si 38 h  | mascara + niebla - este +0.071 [+0.031, +0.116]
+  solo nube baja prevista
+   n=247 h, 34 noches, verdad positiva 0.23
+   mascara + niebla           kappa +0.320 [+0.145, +0.503]  acierto 0.632  dice bien y no 88 h, mal y si 3 h
+   mascara                    kappa +0.272 [+0.117, +0.443]  acierto 0.579  dice bien y no 103 h, mal y si 1 h  | mascara + niebla - este +0.048 [+0.006, +0.099]
+  contra t2_cloudwatcher
+   n=697 h, 91 noches, verdad positiva 0.62
+   mascara                            Brier 0.1546  AUC 0.827  media 0.69
+   mascara + niebla                   Brier 0.1393  AUC 0.853  media 0.64  | este - mascara -0.0153 [-0.024, -0.007]
+   n=697 h, 91 noches, verdad positiva 0.62
+   mascara + niebla           kappa +0.578 [+0.447, +0.702]  acierto 0.812  dice bien y no 107 h, mal y si 24 h
+   mascara                    kappa +0.524 [+0.387, +0.655]  acierto 0.789  dice bien y no 119 h, mal y si 28 h  | mascara + niebla - este +0.054 [+0.020, +0.100]
+  solo nube baja prevista
+   n=235 h, 34 noches, verdad positiva 0.31
+   mascara + niebla           kappa +0.375 [+0.176, +0.569]  acierto 0.660  dice bien y no 76 h, mal y si 4 h
+   mascara                    kappa +0.362 [+0.185, +0.542]  acierto 0.643  dice bien y no 83 h, mal y si 1 h  | mascara + niebla - este +0.013 [-0.017, +0.047]
+
+10) desacuerdos satelite-techo
+  satelite limpio, techo CERRADO: 141 h en 33 noches; CloudWatcher dice limpio en 25, nublado en 110; humedad mediana 84 %, humedad>=90 % en 9; viento fuerte en 11; previsto {'bajas': 106, 'despejado': 24, 'altas': 10, 'medias': 1}
+  satelite nublado, techo ABIERTO: 50 h en 20 noches; CloudWatcher dice limpio en 48, nublado en 2; humedad mediana 61 %, humedad>=90 % en 0; viento fuerte en 0; previsto {'altas': 46, 'despejado': 3, 'bajas': 1}
+
+11) el otro satelite, VIIRS, contra el techo (una pasada por noche)
+   n=33 h, 33 noches, verdad positiva 0.76
+   VIIRS                      kappa +0.404 [-0.055, +0.766]  acierto 0.818  dice bien y no 5 h, mal y si 1 h
+   Meteosat                   kappa +0.404 [-0.055, +0.766]  acierto 0.818  dice bien y no 5 h, mal y si 1 h  | VIIRS - este +0.000 [+0.000, +0.000]
+   horas en que VIIRS y Meteosat no dicen lo mismo: 0
+
+# years
+satelite: 8987 h, 1051 noches, 2024-02-01 a 2026-12-23
+horas limpias por mes: {'2024-02': 0.59, '2024-03': 0.44, '2024-04': 0.66, '2024-05': 0.77, '2024-06': 0.69, '2024-07': 0.93, '2024-08': 0.81, '2024-09': 0.8, '2024-10': 0.52, '2024-11': 0.62, '2024-12': 0.72, '2025-01': 0.63, '2025-02': 0.67, '2025-03': 0.42, '2025-04': 0.57, '2025-05': 0.72, '2025-06': 0.71, '2025-07': 0.88, '2025-08': 0.79, '2025-09': 0.66, '2025-10': 0.61, '2025-11': 0.62, '2025-12': 0.44, '2026-01': 0.46, '2026-02': 0.51, '2026-03': 0.57, '2026-04': 0.67, '2026-05': 0.68, '2026-06': 0.77, '2026-07': 0.8, '2026-08': 0.82, '2026-09': 0.75, '2026-10': 0.58, '2026-11': 0.69, '2026-12': 0.73}
+
+nota: en estas tablas la 'verdad' es el otro instrumento, no el techo
+## todo el año
+  contra VIIRS (una pasada por noche)
+   n=787 h, 787 noches, verdad positiva 0.73
+   satelite                   kappa +0.718 [+0.663, +0.772]  acierto 0.886  dice bien y no 34 h, mal y si 56 h
+   fotometro                  kappa +0.326 [+0.248, +0.399]  acierto 0.770  dice bien y no 134 h, mal y si 47 h  | satelite - este +0.392 [+0.309, +0.477]
+   n=935 h, 935 noches, verdad positiva 0.73
+   satelite (todas sus horas) kappa +0.709 [+0.654, +0.758]  acierto 0.880  dice bien y no 40 h, mal y si 72 h
+  contra el fotometro
+   n=6814 h, 855 noches, verdad positiva 0.82
+   satelite                   kappa +0.352 [+0.315, +0.390]  acierto 0.739  dice bien y no 318 h, mal y si 1462 h
+## otono
+  contra VIIRS (una pasada por noche)
+   n=167 h, 167 noches, verdad positiva 0.71
+   satelite                   kappa +0.708 [+0.591, +0.818]  acierto 0.880  dice bien y no 10 h, mal y si 10 h
+   fotometro                  kappa +0.253 [+0.096, +0.408]  acierto 0.725  dice bien y no 31 h, mal y si 15 h  | satelite - este +0.454 [+0.273, +0.636]
+   n=228 h, 228 noches, verdad positiva 0.74
+   satelite (todas sus horas) kappa +0.719 [+0.615, +0.816]  acierto 0.890  dice bien y no 11 h, mal y si 14 h
+  contra el fotometro
+   n=1691 h, 182 noches, verdad positiva 0.80
+   satelite                   kappa +0.312 [+0.242, +0.382]  acierto 0.713  dice bien y no 102 h, mal y si 383 h
+## invierno
+  contra VIIRS (una pasada por noche)
+   n=165 h, 165 noches, verdad positiva 0.71
+   satelite                   kappa +0.656 [+0.529, +0.772]  acierto 0.848  dice bien y no 7 h, mal y si 18 h
+   fotometro                  kappa +0.240 [+0.077, +0.405]  acierto 0.721  dice bien y no 32 h, mal y si 14 h  | satelite - este +0.416 [+0.228, +0.601]
+   n=207 h, 207 noches, verdad positiva 0.65
+   satelite (todas sus horas) kappa +0.613 [+0.495, +0.713]  acierto 0.816  dice bien y no 12 h, mal y si 26 h
+  contra el fotometro
+   n=1772 h, 174 noches, verdad positiva 0.79
+   satelite                   kappa +0.292 [+0.219, +0.361]  acierto 0.690  dice bien y no 108 h, mal y si 441 h
+## primavera
+  contra VIIRS (una pasada por noche)
+   n=245 h, 245 noches, verdad positiva 0.65
+   satelite                   kappa +0.733 [+0.640, +0.815]  acierto 0.878  dice bien y no 13 h, mal y si 17 h
+   fotometro                  kappa +0.332 [+0.207, +0.443]  acierto 0.731  dice bien y no 53 h, mal y si 13 h  | satelite - este +0.401 [+0.275, +0.528]
+   n=261 h, 261 noches, verdad positiva 0.66
+   satelite (todas sus horas) kappa +0.730 [+0.641, +0.818]  acierto 0.877  dice bien y no 13 h, mal y si 19 h
+  contra el fotometro
+   n=1935 h, 262 noches, verdad positiva 0.77
+   satelite                   kappa +0.397 [+0.331, +0.459]  acierto 0.729  dice bien y no 89 h, mal y si 436 h
+## verano
+  contra VIIRS (una pasada por noche)
+   n=210 h, 210 noches, verdad positiva 0.86
+   satelite                   kappa +0.734 [+0.598, +0.854]  acierto 0.929  dice bien y no 4 h, mal y si 11 h
+   fotometro                  kappa +0.454 [+0.279, +0.622]  acierto 0.890  dice bien y no 18 h, mal y si 5 h  | satelite - este +0.280 [+0.076, +0.501]
+   n=239 h, 239 noches, verdad positiva 0.85
+   satelite (todas sus horas) kappa +0.748 [+0.620, +0.848]  acierto 0.929  dice bien y no 4 h, mal y si 13 h
+  contra el fotometro
+   n=1416 h, 246 noches, verdad positiva 0.94
+   satelite                   kappa +0.324 [+0.235, +0.414]  acierto 0.844  dice bien y no 19 h, mal y si 202 h
+
+# train
+   D-1 satelite: 7760 h, limpias 0.64, pesos [ 3.51 -1.44 -1.94 -1.07 -0.9 ]
+   D-1 fotometro: 6796 h, limpias 0.82, pesos [ 3.36 -1.16 -1.12 -0.4  -0.61]
+   D-1 satelite, mismas horas: 6747 h, limpias 0.65, pesos [ 3.54 -1.41 -2.03 -1.05 -0.88]
+   D-1 fotometro, mismas horas: 6747 h, limpias 0.82, pesos [ 3.35 -1.14 -1.12 -0.4  -0.61]
+## D-1: examen contra el techo
+   n=681 h, 89 noches, verdad positiva 0.57
+   ensena satelite                    Brier 0.1561  AUC 0.855  media 0.59
+   ensena fotometro                   Brier 0.2184  AUC 0.857  media 0.78  | este - ensena satelite +0.0623 [+0.020, +0.104]
+   ensena satelite, mismas horas      Brier 0.1564  AUC 0.855  media 0.59  | este - ensena satelite +0.0002 [-0.001, +0.001]
+   ensena fotometro, mismas horas     Brier 0.2188  AUC 0.857  media 0.78  | este - ensena satelite +0.0627 [+0.021, +0.104]
+   ensena el techo (noche a noche)    Brier 0.1674  AUC 0.829  media 0.59  | este - ensena satelite +0.0113 [-0.004, +0.028]
+   frecuencia del techo               Brier 0.2600  AUC 0.469  media 0.67  | este - ensena satelite +0.1039 [+0.053, +0.154]
+   n=681 h, 89 noches, verdad positiva 0.57
+   satelite + ajuste al techo         Brier 0.1652  AUC 0.835  media 0.59
+   fotometro + ajuste al techo        Brier 0.1637  AUC 0.837  media 0.58  | este - satelite + ajuste al techo -0.0016 [-0.005, +0.002]
+   solo techo                         Brier 0.1674  AUC 0.829  media 0.59  | este - satelite + ajuste al techo +0.0022 [-0.005, +0.010]
+## D-1: solo noches desde 2026-10-27, que la curva vigente no vio
+   n=565 h, 54 noches, verdad positiva 0.55
+   ensena satelite                    Brier 0.1656  AUC 0.840  media 0.57
+   ensena fotometro                   Brier 0.2316  AUC 0.845  media 0.77  | este - ensena satelite +0.0660 [+0.014, +0.113]
+   ensena el techo                    Brier 0.1700  AUC 0.826  media 0.56  | este - ensena satelite +0.0044 [-0.007, +0.015]
+   curva vigente (26-10)              Brier 0.1782  AUC 0.825  media 0.57  | este - ensena satelite +0.0126 [-0.010, +0.034]
+   D-2 satelite: 7694 h, limpias 0.64, pesos [ 3.35 -1.26 -1.49 -1.09 -1.18]
+   D-2 fotometro: 6736 h, limpias 0.82, pesos [ 3.34 -0.86 -1.23 -0.39 -0.71]
+   D-2 satelite, mismas horas: 6687 h, limpias 0.65, pesos [ 3.37 -1.19 -1.5  -1.06 -1.27]
+   D-2 fotometro, mismas horas: 6687 h, limpias 0.82, pesos [ 3.33 -0.83 -1.23 -0.4  -0.71]
+## D-2: examen contra el techo
+   n=662 h, 87 noches, verdad positiva 0.56
+   ensena satelite                    Brier 0.1691  AUC 0.836  media 0.58
+   ensena fotometro                   Brier 0.2361  AUC 0.837  media 0.79  | este - ensena satelite +0.0670 [+0.020, +0.114]
+   ensena satelite, mismas horas      Brier 0.1709  AUC 0.833  media 0.59  | este - ensena satelite +0.0018 [+0.000, +0.003]
+   ensena fotometro, mismas horas     Brier 0.2365  AUC 0.837  media 0.79  | este - ensena satelite +0.0675 [+0.020, +0.115]
+   ensena el techo (noche a noche)    Brier 0.1812  AUC 0.801  media 0.57  | este - ensena satelite +0.0121 [-0.004, +0.030]
+   frecuencia del techo               Brier 0.2668  AUC 0.436  media 0.67  | este - ensena satelite +0.0977 [+0.047, +0.151]
+   n=662 h, 87 noches, verdad positiva 0.56
+   satelite + ajuste al techo         Brier 0.1773  AUC 0.811  media 0.57
+   fotometro + ajuste al techo        Brier 0.1763  AUC 0.814  media 0.58  | este - satelite + ajuste al techo -0.0010 [-0.005, +0.003]
+   solo techo                         Brier 0.1812  AUC 0.801  media 0.57  | este - satelite + ajuste al techo +0.0039 [-0.010, +0.019]
+## D-2: solo noches desde 2026-10-27, que la curva vigente no vio
+   n=554 h, 53 noches, verdad positiva 0.54
+   ensena satelite                    Brier 0.1826  AUC 0.814  media 0.57
+   ensena fotometro                   Brier 0.2517  AUC 0.816  media 0.78  | este - ensena satelite +0.0691 [+0.015, +0.122]
+   ensena el techo                    Brier 0.1929  AUC 0.784  media 0.54  | este - ensena satelite +0.0104 [-0.005, +0.026]
+   curva vigente (26-10)              Brier 0.1699  AUC 0.834  media 0.59  | este - ensena satelite -0.0127 [-0.037, +0.011]
+   D-3 satelite: 7694 h, limpias 0.64, pesos [ 3.11 -1.09 -1.26 -1.19 -1.1 ]
+   D-3 fotometro: 6736 h, limpias 0.82, pesos [ 3.25 -1.01 -1.05 -0.6  -0.46]
+   D-3 satelite, mismas horas: 6687 h, limpias 0.65, pesos [ 3.14 -1.02 -1.31 -1.17 -1.16]
+   D-3 fotometro, mismas horas: 6687 h, limpias 0.82, pesos [ 3.23 -0.98 -1.04 -0.61 -0.46]
+## D-3: examen contra el techo
+   n=650 h, 85 noches, verdad positiva 0.55
+   ensena satelite                    Brier 0.1679  AUC 0.835  media 0.59
+   ensena fotometro                   Brier 0.2360  AUC 0.844  media 0.78  | este - ensena satelite +0.0681 [+0.023, +0.111]
+   ensena satelite, mismas horas      Brier 0.1685  AUC 0.835  media 0.59  | este - ensena satelite +0.0006 [-0.000, +0.002]
+   ensena fotometro, mismas horas     Brier 0.2365  AUC 0.843  media 0.78  | este - ensena satelite +0.0686 [+0.023, +0.112]
+   ensena el techo (noche a noche)    Brier 0.1766  AUC 0.814  media 0.56  | este - ensena satelite +0.0087 [-0.002, +0.021]
+   frecuencia del techo               Brier 0.2698  AUC 0.442  media 0.67  | este - ensena satelite +0.1019 [+0.054, +0.149]
+   n=650 h, 85 noches, verdad positiva 0.55
+   satelite + ajuste al techo         Brier 0.1740  AUC 0.819  media 0.57
+   fotometro + ajuste al techo        Brier 0.1688  AUC 0.826  media 0.55  | este - satelite + ajuste al techo -0.0052 [-0.013, +0.001]
+   solo techo                         Brier 0.1766  AUC 0.814  media 0.56  | este - satelite + ajuste al techo +0.0026 [-0.007, +0.013]
+## D-3: solo noches desde 2026-10-27, que la curva vigente no vio
+   n=543 h, 52 noches, verdad positiva 0.53
+   ensena satelite                    Brier 0.1805  AUC 0.813  media 0.56
+   ensena fotometro                   Brier 0.2488  AUC 0.823  media 0.77  | este - ensena satelite +0.0683 [+0.021, +0.114]
+   ensena el techo                    Brier 0.1912  AUC 0.784  media 0.54  | este - ensena satelite +0.0107 [-0.001, +0.024]
+   curva vigente (26-10)              Brier 0.1806  AUC 0.805  media 0.56  | este - ensena satelite +0.0001 [-0.028, +0.025]
+## ¿hace falta entrenar en todas las estaciones? D-1, juez: el satelite en 2026
+   ensenan todas las estaciones: 5918 h, pesos [ 3.46 -1.18 -2.06 -1.1  -0.89]
+   ensena solo el otono: 1759 h, pesos [ 3.59 -0.66 -2.29 -1.22 -0.83]
+  invierno de 2026
+   n=631 h, 59 noches, verdad positiva 0.48
+   ensenan todas las estaciones       Brier 0.1313  AUC 0.898  media 0.46
+   ensena solo el otono               Brier 0.1355  AUC 0.892  media 0.51  | este - ensenan todas las estaciones +0.0042 [-0.005, +0.012]
+  primavera de 2026
+   n=681 h, 91 noches, verdad positiva 0.63
+   ensenan todas las estaciones       Brier 0.0934  AUC 0.943  media 0.61
+   ensena solo el otono               Brier 0.0975  AUC 0.938  media 0.63  | este - ensenan todas las estaciones +0.0041 [+0.001, +0.008]
+  verano de 2026
+   n=530 h, 88 noches, verdad positiva 0.79
+   ensenan todas las estaciones       Brier 0.1267  AUC 0.811  media 0.82
+   ensena solo el otono               Brier 0.1295  AUC 0.804  media 0.83  | este - ensenan todas las estaciones +0.0029 [-0.000, +0.006]
+
+# comprobaciones sueltas (guiones fuera de la herramienta, 23-12-2026)
+## desfase en pasos de 15 minutos: kappa con el satelite movido n minutos
+muestras techo 3499 CW 4807 sat 4728 | paso mediano techo 0 days 00:29:54 CW 0 days 00:29:17
+satelite contra techo {-180: 0.391, -165: 0.405, -150: 0.401, -135: 0.449, -120: 0.458, -105: 0.487, -90: 0.502, -75: 0.512, -60: 0.526, -45: 0.531, -30: 0.535, -15: 0.549, 0: 0.552, 15: 0.53, 30: 0.503, 45: 0.488, 60: 0.472, 75: 0.471, 90: 0.446, 105: 0.435, 120: 0.425, 135: 0.408, 150: 0.391, 165: 0.388, 180: 0.368}
+satelite contra CloudWatcher {-180: 0.492, -165: 0.493, -150: 0.488, -135: 0.493, -120: 0.489, -105: 0.487, -90: 0.499, -75: 0.509, -60: 0.535, -45: 0.538, -30: 0.545, -15: 0.557, 0: 0.575, 15: 0.559, 30: 0.539, 45: 0.534, 60: 0.514, 75: 0.507, 90: 0.484, 105: 0.48, 120: 0.47, 135: 0.468, 150: 0.449, 165: 0.446, 180: 0.429}
+## costa del mapa servido contra la mascara de agua MODIS MOD44W
+Murcia-Alicante  2026-09-05T01:00:00Z valido 0.68 | sin mover 0.9778 | mejor 0.9810 con -0.4 km N, +1.8 km E
+Murcia-Alicante 2026-09-10T02:00:00Z demasiada nube 0.24
+Murcia-Alicante  2026-10-26T01:00:00Z valido 0.88 | sin mover 0.9822 | mejor 0.9852 con -0.7 km N, +1.5 km E
+Murcia-Alicante  2025-07-10T01:00:00Z valido 0.49 | sin mover 0.9567 | mejor 0.9847 con -3.0 km N, +4.1 km E
+Murcia-Alicante  2024-08-01T02:00:00Z valido 0.90 | sin mover 0.9742 | mejor 0.9833 con -1.9 km N, +2.3 km E
+Almeria          2026-09-05T01:00:00Z valido 0.66 | sin mover 0.9582 | mejor 0.9687 con -2.2 km N, -0.4 km E
+Almeria          2026-09-10T02:00:00Z valido 0.54 | sin mover 0.9513 | mejor 0.9720 con -2.2 km N, +0.4 km E
+Almeria          2026-10-26T01:00:00Z valido 1.00 | sin mover 0.9682 | mejor 0.9760 con -2.2 km N, -0.4 km E
+Almeria          2025-07-10T01:00:00Z valido 0.79 | sin mover 0.9468 | mejor 0.9781 con -3.3 km N, +1.3 km E
+Almeria          2024-08-01T02:00:00Z valido 0.94 | sin mover 0.9535 | mejor 0.9763 con -2.8 km N, +0.9 km E
+Valencia         2026-09-05T01:00:00Z valido 0.60 | sin mover 0.9677 | mejor 0.9734 con +1.7 km N, +1.8 km E
+Valencia 2026-09-10T02:00:00Z demasiada nube 0.46
+Valencia         2026-10-26T01:00:00Z valido 0.84 | sin mover 0.9755 | mejor 0.9791 con +1.7 km N, +1.3 km E
+Valencia         2025-07-10T01:00:00Z valido 0.66 | sin mover 0.9649 | mejor 0.9763 con -1.7 km N, +1.8 km E
+Valencia         2024-08-01T02:00:00Z valido 0.99 | sin mover 0.9757 | mejor 0.9823 con -1.7 km N, +1.8 km E
+## 2 imagenes por hora (15 y 45) frente a 4, contra el techo
+   n=852 h, 111 noches, verdad positiva 0.61
+   4 por hora                 kappa +0.502 [+0.373, +0.627]  acierto 0.776  dice bien y no 141 h, mal y si 50 h
+   2 por hora                 kappa +0.510 [+0.381, +0.633]  acierto 0.779  dice bien y no 138 h, mal y si 50 h  | 4 por hora - este -0.009 [-0.031, +0.014]
+## verdad del fotometro recalculada con cada suelo de cielo, frente a la usada (7.883 horas desde 2024-02-01)
+sky_floor.json del archivo (hoy 22,068; 22 puntos): cambian 0 horas; measure, years y train salen identicos
+sky_floor.json del repo principal (hoy 22,050; 22 puntos): cambian 0 horas
+sin fichero (constante 21,71): cambian 217 horas, 113 de ellas de las 1.042 desde el 28-08-2026
+   contra el techo, 725 h: fotometro kappa +0.226 [+0.103, +0.338] (publicado +0.335); satelite - fotometro +0.342 [+0.168, +0.522]
+   ensena fotometro, D-1/D-2/D-3: Brier 0.2121 / 0.2296 / 0.2297 (publicado 0.2184 / 0.2361 / 0.2360)
+## cambio de escala de la nube total del ECMWF (21-11-2025): curvas ensenadas solo con la escala nueva, o sin ECMWF
+## D-1
+   n=681 h, 89 noches, verdad positiva 0.57
+   satelite, todo (lo publicado) (7760 h) Brier 0.1561  AUC 0.855  media 0.59
+   satelite, solo escala nueva (2305 h) Brier 0.1594  AUC 0.853  media 0.61  | este - satelite, todo (lo publicado) (7760 h) +0.0032 [-0.001, +0.008]
+   satelite, sin ECMWF (7760 h)       Brier 0.1615  AUC 0.850  media 0.62  | este - satelite, todo (lo publicado) (7760 h) +0.0054 [-0.006, +0.016]
+   fotometro, todo (lo publicado) (6747 h) Brier 0.2188  AUC 0.857  media 0.78  | este - satelite, todo (lo publicado) (7760 h) +0.0627 [+0.021, +0.104]
+   fotometro, solo escala nueva (1611 h) Brier 0.2293  AUC 0.849  media 0.80  | este - satelite, todo (lo publicado) (7760 h) +0.0731 [+0.029, +0.117]
+   fotometro, sin ECMWF (6747 h)      Brier 0.2380  AUC 0.852  media 0.81  | este - satelite, todo (lo publicado) (7760 h) +0.0819 [+0.034, +0.131]
+   con la escala nueva en los dos:
+   n=681 h, 89 noches, verdad positiva 0.57
+   satelite                           Brier 0.1594  AUC 0.853  media 0.61
+   fotometro                          Brier 0.2293  AUC 0.849  media 0.80  | este - satelite +0.0699 [+0.027, +0.113]
+## D-2
+   n=662 h, 87 noches, verdad positiva 0.56
+   satelite, todo (lo publicado) (7694 h) Brier 0.1691  AUC 0.836  media 0.58
+   satelite, solo escala nueva (2239 h) Brier 0.1660  AUC 0.841  media 0.59  | este - satelite, todo (lo publicado) (7694 h) -0.0031 [-0.006, -0.000]
+   satelite, sin ECMWF (7694 h)       Brier 0.1895  AUC 0.804  media 0.60  | este - satelite, todo (lo publicado) (7694 h) +0.0204 [+0.009, +0.033]
+   fotometro, todo (lo publicado) (6687 h) Brier 0.2365  AUC 0.837  media 0.79  | este - satelite, todo (lo publicado) (7694 h) +0.0675 [+0.020, +0.115]
+   fotometro, solo escala nueva (1552 h) Brier 0.2346  AUC 0.830  media 0.78  | este - satelite, todo (lo publicado) (7694 h) +0.0655 [+0.020, +0.111]
+   fotometro, sin ECMWF (6687 h)      Brier 0.2575  AUC 0.802  media 0.80  | este - satelite, todo (lo publicado) (7694 h) +0.0884 [+0.034, +0.142]
+   con la escala nueva en los dos:
+   n=662 h, 87 noches, verdad positiva 0.56
+   satelite                           Brier 0.1660  AUC 0.841  media 0.59
+   fotometro                          Brier 0.2346  AUC 0.830  media 0.78  | este - satelite +0.0686 [+0.023, +0.115]
+## D-3
+   n=650 h, 85 noches, verdad positiva 0.55
+   satelite, todo (lo publicado) (7694 h) Brier 0.1679  AUC 0.835  media 0.59
+   satelite, solo escala nueva (2239 h) Brier 0.1677  AUC 0.837  media 0.59  | este - satelite, todo (lo publicado) (7694 h) -0.0003 [-0.006, +0.005]
+   satelite, sin ECMWF (7694 h)       Brier 0.1805  AUC 0.818  media 0.61  | este - satelite, todo (lo publicado) (7694 h) +0.0125 [+0.001, +0.024]
+   fotometro, todo (lo publicado) (6687 h) Brier 0.2365  AUC 0.843  media 0.78  | este - satelite, todo (lo publicado) (7694 h) +0.0686 [+0.023, +0.112]
+   fotometro, solo escala nueva (1553 h) Brier 0.2324  AUC 0.840  media 0.78  | este - satelite, todo (lo publicado) (7694 h) +0.0645 [+0.021, +0.107]
+   fotometro, sin ECMWF (6687 h)      Brier 0.2583  AUC 0.823  media 0.80  | este - satelite, todo (lo publicado) (7694 h) +0.0903 [+0.037, +0.141]
+   con la escala nueva en los dos:
+   n=650 h, 85 noches, verdad positiva 0.55
+   satelite                           Brier 0.1677  AUC 0.837  media 0.59
+   fotometro                          Brier 0.2324  AUC 0.840  media 0.78  | este - satelite +0.0647 [+0.021, +0.108]
