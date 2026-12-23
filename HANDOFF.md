@@ -38,7 +38,7 @@
 ### 6. Pendientes
 1. Clave de AEMET (la pone Nino) y su fecha en `scheduler.CREDENTIAL_DEADLINES`.
 2. Nadie recibe los avisos de `salud`: decidir si van a la web o por correo.
-3. ~~`skybackground.fit_epoch_floor` acumula la misma corrección cada día~~: **HECHO** el 23-12 en la rama `arreglo/suelo-cielo` (sale de `integracion/nueve-mejoras`; sin subir). Al desplegar, el suelo queda en 22,07.
+3. ~~`skybackground.fit_epoch_floor` acumula la misma corrección cada día~~: **HECHO** el 23-12 en `integracion/nueve-mejoras` (sin subir). Al desplegar, el suelo queda en 22,07.
 4. `gates.py` publica `seguro_para_abrir: true` cuando no hay datos (0 de 422 casos).
 5. `comprobar_sensores.py` no mira las columnas que la corrección no toca en los ficheros NUEVOS del CloudWatcher. En la copia del 23-12, las 451 filas nuevas son idénticas a su original salvo el veredicto.
 6. `pipeline_version` se ordena como texto en `queries.py`: fallará al llegar a la 0.10.0.
