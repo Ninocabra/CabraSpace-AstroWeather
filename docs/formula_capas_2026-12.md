@@ -99,6 +99,7 @@ publicación ya ha salido. La nota diaria las puntúa y el resumen está en `mar
 `salud.formulas`: noches, aciertos, Brier y diferencia con su intervalo (a partir de 10
 noches) por cada antelación. `dif_brier` negativo quiere decir que gana capas. Si la sombra
 estuvo parada, esa antelación se queda sin puntuar: no se da por dicho hoy lo de otro día.
+Si lleva más de 18 horas sin archivar nada que sirva, la salud da aviso (`salud.fuentes`).
 
 **Coste: unos 15 s por pasada con previsión** (cuatro al día), estimado, no medido en el
 runner. En este PC, con los 10.903 ficheros del archivo, la sombra tarda 0,56-0,66 de lo que

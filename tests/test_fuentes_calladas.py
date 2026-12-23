@@ -13,6 +13,7 @@ Lo que se protege:
 3. WeatherNext viaja por meses cerrados: fuera del runner no es una averia.
 4. La clave caducada es rojo; renovada sin cambiar la fecha, aviso.
 5. El motivo no cambia de una pasada a otra si no ha cambiado nada: se publica.
+6. La sombra no falla nunca, asi que parada parecia hecha: se ve por lo que archiva.
 """
 
 import datetime as dt
@@ -53,13 +54,21 @@ def _fila(nombre, cuando):
     if fuente.dataset == "night_publications":
         return {**comun, "date": cuando.date(), "published_utc": cuando, "source": "publicar",
                 "p_open": 0.5}
+    if fuente.dataset == "formula_shadow":
+        return _sombra(cuando)
     return {**comun, "model": fuente.sql.split("'")[1], "cloud_total": 10.0, "aod_total": 0.1,
             "member": 7 if "member IS NOT NULL" in fuente.sql else None,
             "run_utc": cuando.replace(hour=0, minute=0), "valid_utc": cuando, "lead_h": 0}
 
 
-def _escribe(root, nombre, cuando):
-    fila = _fila(nombre, cuando)
+def _sombra(cuando, formula="capas", contesta=None, publicada="vigente"):
+    return {"site_id": "nerpio", "date": cuando.date(), "computed_utc": cuando, "lead_days": 0,
+            "formula": formula, "formula_used": contesta or formula,
+            "published": formula == publicada, "p_open": 0.5, "retrieved_at": cuando}
+
+
+def _escribe(root, nombre, cuando, fila=None):
+    fila = fila or _fila(nombre, cuando)
     from astroweather.schema import SCHEMAS
     dataset = H.SOURCES[nombre].dataset
     fila = {k: v for k, v in fila.items() if k in SCHEMAS[dataset].names}
@@ -148,7 +157,7 @@ def test_con_todo_al_dia_no_sale_nada(tmp_path):
 
 @pytest.mark.parametrize("nombre", sorted(H.SOURCES))
 def test_cada_fuente_salta_ella_sola(tmp_path, monkeypatch, nombre):
-    """Control en rojo de las 16: que el filtro de cada una mire SUS filas."""
+    """Control en rojo de cada una: que su filtro mire SUS filas."""
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     calladas = _calladas(_archivo(tmp_path, **{nombre: 100}))
     assert set(calladas) == {nombre}
@@ -162,6 +171,7 @@ def test_cada_fuente_salta_ella_sola(tmp_path, monkeypatch, nombre):
     ("eps", 35, None), ("eps", 37, "aviso"), ("eps", 71, "aviso"), ("eps", 73, "rojo"),  # 12 h
     ("ecmwf", 17, None), ("ecmwf", 19, "aviso"), ("ecmwf", 37, "rojo"),              # cada 6 h
     ("aemet_diario", 71, None), ("aemet_diario", 73, "aviso"), ("aemet_diario", 24 * 8, "aviso"),
+    ("sombra", 17, None), ("sombra", 19, "aviso"), ("sombra", 24 * 8, "aviso"),      # cada 6 h
 ])
 def test_tres_periodos_aviso_y_seis_rojo_si_es_vital(tmp_path, nombre, horas, nivel):
     calladas = _calladas(_archivo(tmp_path, **{nombre: horas}))
@@ -414,6 +424,57 @@ def test_el_nivel_general_los_cuenta(tmp_path, monkeypatch, edades, dias, nivel)
     bloque = H.compute(_archivo(tmp_path, **edades), NOW, last_ok=_hechos())
     assert bloque["nivel"] == nivel, bloque
     assert bool(H.annotations(bloque)) is (nivel != "ok")
+
+
+# --- 6. la sombra ----------------------------------------------------------------------------
+
+def test_la_sombra_parada_se_dice_una_vez_y_sube_el_nivel(tmp_path, monkeypatch):
+    """`run` se traga el fallo y el trabajo sale hecho: lo unico que lo delata es
+    que no archiva. Nos costaria semanas de comparacion."""
+    _solo_fuentes_y_claves(monkeypatch)
+    bloque = H.compute(_archivo(tmp_path, sombra=30), NOW, last_ok=_hechos())
+    assert set(bloque["fuentes"]["calladas"]) == {"sombra"}
+    assert bloque["fuentes"]["calladas"]["sombra"]["motivo"] == \
+        "sin dato nuevo desde el 14-12-2026 06:00 UTC (toca cada 6 h)"
+    assert bloque["nivel"] == "aviso"
+    assert H.annotations(bloque) == ["::warning::[salud] fuentes: 1 sin novedad: sombra"]
+    # `formulas` compara; no repite que esta parada.
+    assert not {"nivel", "motivo", "ultima_utc"} & set(bloque["formulas"])
+
+
+def test_la_sombra_el_dia_del_despliegue(tmp_path, monkeypatch):
+    """Antes de su primera pasada no hay nada: ni rojo, ni «desde el 01-11» como si
+    llevara callada desde entonces. En cuanto archiva, desaparece."""
+    _solo_fuentes_y_claves(monkeypatch)
+    root = _archivo(tmp_path, sombra=None)
+    hechos = {j: t for j, t in _hechos().items() if j != "sombra"}
+    bloque = H.compute(root, NOW, last_ok=hechos)
+    entrada = bloque["fuentes"]["calladas"]["sombra"]
+    assert bloque["nivel"] == entrada["nivel"] == "aviso" and entrada["ultima_utc"] is None
+    assert entrada["motivo"].startswith("ningun dato archivado, mirando desde el 01-11-2026 (toca")
+    _escribe(root, "sombra", NOW)
+    assert H.compute(root, NOW, last_ok=_hechos())["nivel"] == "ok"
+
+
+@pytest.mark.parametrize("fila, vale", [
+    (dict(formula="vigente"), False),                       # solo la publicada
+    (dict(formula="capas", contesta="vigente"), False),     # la otra, cayendo a la publicada
+    (dict(formula="capas"), True),
+    (dict(formula="vigente", publicada="capas"), True),     # y al reves, si un dia se cambia
+    (dict(formula="capas", publicada="capas"), False),
+])
+def test_la_sombra_que_no_sirve_para_comparar_cuenta_como_parada(tmp_path, fila, vale):
+    root = _archivo(tmp_path, sombra=100)
+    _escribe(root, "sombra", NOW, _sombra(NOW, **fila))
+    assert _calladas(root).get("sombra") is None if vale else "sombra" in _calladas(root)
+
+
+def test_la_comparacion_que_no_se_puede_calcular_no_se_calla(tmp_path, monkeypatch):
+    _solo_fuentes_y_claves(monkeypatch)
+    monkeypatch.setattr("astroweather.formulashadow.summary", lambda *a: 1 / 0)
+    bloque = H.compute(_archivo(tmp_path), NOW, last_ok=_hechos())
+    assert bloque["nivel"] == bloque["formulas"]["nivel"] == "aviso"
+    assert bloque["formulas"]["motivo"] == "no se pudo calcular: ZeroDivisionError"
 
 
 def test_las_anotaciones_llevan_el_nivel_de_su_parte():

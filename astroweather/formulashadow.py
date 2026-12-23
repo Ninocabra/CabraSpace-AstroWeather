@@ -9,8 +9,8 @@ y el veredicto. Se comparan contra el techo sin publicar nada.
 NO PUEDE ESTORBAR. Corre despues de publicar (`scheduler.JOBS`, trabajo `sombra`) y
 `run` no lanza nunca. No es por educacion: el colector reintenta en la pasada
 siguiente, media hora despues, todo trabajo que falla, y los minutos de Actions estan
-contados. Un fallo queda en el log como ERROR y en la
-salud (`formulas.nivel`), que avisa si la ultima sombra es vieja.
+contados. Un fallo queda en el log como ERROR; si dura, lo dice la salud como de
+cualquier otra fuente (`health.SOURCES`, tres periodos sin una fila que sirva).
 
 QUE GUARDA (`schema.FORMULA_SHADOW_SCHEMA`, almacen `formula_shadow`, de solo anadir):
 una fila por pasada, noche y formula. `formula` es la que se PIDIO y `formula_used` la
@@ -49,8 +49,6 @@ LEADS = rooflayers.LEAD_DAYS
 # Con menos noches, un intervalo remuestreado sale estrecho por casualidad.
 MIN_NIGHTS_FOR_INTERVAL = 10
 RESAMPLES = 2000
-# Dos pasadas de prevision perdidas (van cada 6 h) y se avisa.
-STALE_HOURS = 13.0
 
 
 # --- calcular y archivar ---------------------------------------------------------------
@@ -240,11 +238,10 @@ def _interval(difference: np.ndarray) -> list | None:
     return [round(float(low), 3), round(float(high), 3)]
 
 
-def summary(scores: dict, root: Path | None = None, now: dt.datetime | None = None) -> dict:
+def summary(scores: dict) -> dict:
     """El acumulado de las dos formulas contra el techo, por antelacion. `scores` es
     `nightscore.latest_scores`. `dif_brier` es capas menos vigente: negativo, gana capas."""
     from .webexport import UMBRAL_ABRIR
-    now = now or dt.datetime.now(UTC)
     by_lead, first, last = [], None, None
     for lead in LEADS:
         cases = []
@@ -272,28 +269,11 @@ def summary(scores: dict, root: Path | None = None, now: dt.datetime | None = No
                 "caidas_a_vigente": sum(1 for _, _, e in cases if e.get("caida")),
             })
         by_lead.append(block)
-    newest = newest_pass(root)
-    age = (now - newest).total_seconds() / 3600.0 if newest else None
-    fresh = age is not None and age <= STALE_HOURS
-    return {"nivel": "ok" if fresh else "aviso",
-            "motivo": ("al dia" if fresh else "aun no hay ninguna sombra archivada" if age is None
-                       else "la ultima sombra archivada es vieja"),
-            "publicada": rooflayers.published_formula(),
+    return {"publicada": rooflayers.published_formula(),
             "sombra": next(f for f in rooflayers.FORMULAS if f != rooflayers.published_formula()),
-            "ultima_utc": newest.isoformat(timespec="seconds") if newest else None,
             "desde": first.isoformat() if first else None,
             "hasta": last.isoformat() if last else None,
             "por_antelacion": by_lead}
-
-
-def newest_pass(root: Path | None = None) -> dt.datetime | None:
-    """Cuando se archivo la ultima, por el nombre del fichero: la salud corre en cada
-    pasada y no hace falta abrir nada."""
-    stamps = [p.name[:16] for p in (Path(root or DATA_ROOT) / DATASET).rglob("*.parquet")]
-    try:
-        return dt.datetime.strptime(max(stamps), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
-    except ValueError:                              # ninguno, o un nombre ajeno
-        return None
 
 
 if __name__ == "__main__":

@@ -111,31 +111,77 @@ def _only_one(repo: Path) -> Iterator[None]:
         yield
 
 
-def commit_file(repo: Path, name: str, text: str, message: str) -> bool:
-    """Escribe y commitea ese fichero y SOLO ese; False si no cambia nada.
+def read_text(path: Path) -> str | None:
+    """El texto, o None si no existe. Sin distinguir LF de CRLF, que con
+    `autocrlf` los cambia git al traer lo de arriba."""
+    return path.read_text(encoding="utf-8") if path.exists() else None
 
-    Lo que otro tuviera en el indice se queda alli, no se publica con nuestro
-    nombre. Si git no puede (un `index.lock`, un gancho) se lanza, y el fichero
-    vuelve a ser el de antes: antes salia como «no ha cambiado» o con el commit
-    anterior, y dejarlo escrito haria que la pasada siguiente lo viera igual y callara.
+
+@contextmanager
+def own_commit(repo: Path, name: str, text: str, message: str,
+               compared: str | None) -> Iterator[str]:
+    """Commitea ese fichero y SOLO ese; si lo de dentro falla, no ha pasado.
+
+    Da el commit, o "" si el fichero no cambia nada. Lo que otro tuviera en el
+    indice se queda alli, no se publica con nuestro nombre. `compared` es lo que
+    decia el fichero al decidir publicar (`read_text`): si ya dice otra cosa, lo ha
+    publicado otro mientras tanto y taparlo seria hacerlo a ciegas.
+
+    Dentro va el push. Un commit que no ha subido no se puede quedar: lo subia el
+    trabajo siguiente, nadie lo anotaba, y el reintento veia el fichero igual y
+    callaba (dos publicaciones del 04-11-2026 no estan en `night_publications`).
     """
     path = repo / name
+
+    def put_back() -> bool:
+        cleared = run_git(repo, "reset", "-q", "--", name).returncode == 0
+        try:
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(old)
+        except OSError:                             # bloqueado: que no tape por que se deshacia
+            return False
+        return cleared
+
     with _only_one(repo):
+        if read_text(path) != compared:
+            raise PullFailed(f"choca con lo de arriba en {name}, que se ha publicado mientras tanto. "
+                             "No se sube nada; el reintento ya se compara con eso")
+        parent = run_git(repo, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
         old = path.read_bytes() if path.exists() else None
         path.write_text(text, encoding="utf-8")
         result = run_git(repo, "add", "--", name)
         if result.returncode == 0:
             if run_git(repo, "diff", "--cached", "--quiet", "--", name).returncode == 0:
-                return False
+                yield ""
+                return
             result = run_git(repo, "commit", "-m", message, "--", name)
         if result.returncode != 0:
-            run_git(repo, "reset", "-q", "--", name)
-            if old is None:
-                path.unlink()
-            else:
-                path.write_bytes(old)
+            put_back()
             raise RuntimeError(f"no se pudo commitear {name}: {(result.stderr or result.stdout).strip()}")
-    return True
+        commit = run_git(repo, "rev-parse", "HEAD").stdout.strip()
+        try:
+            yield commit
+        except BaseException as error:              # tambien Ctrl+C: el commit se quedaria igual
+            # Solo si la rama sigue en NUESTRO commit: con otro encima, quitar el
+            # nuestro seria quitarle el suyo a quien lo hizo.
+            if run_git(repo, "update-ref", "HEAD", parent, commit).returncode == 0 and put_back():
+                raise
+            raise RuntimeError(f"{error}. OJO: no se ha podido dejar {repo} como estaba. Si el commit "
+                               f"{commit[:7]} de {name} sigue ahi, lo subira el trabajo siguiente") from error
+
+
+def reached_remote(repo: Path, commit: str) -> bool | None:
+    """Si el remoto tiene ese commit; None si no se le puede preguntar.
+
+    Un `push` puede decir que no y haber llegado: la conexion se corta despues de
+    entregarlo. No vale con mirar la punta, que otro puede haber subido encima.
+    """
+    if run_git(repo, "fetch").returncode != 0:
+        return None
+    answer = run_git(repo, "merge-base", "--is-ancestor", commit, "@{upstream}").returncode
+    return {0: True, 1: False}.get(answer)
 
 
 class State(NamedTuple):

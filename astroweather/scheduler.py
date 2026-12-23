@@ -308,17 +308,21 @@ def _job_publish():
     # captura recibia el NO saneado y `_hours_json` escribia NaN).
     payload, _ = sanear(build())
     local = write(payload=payload)
-    if repo_path() is None:
+    repo = repo_path()
+    if repo is None:
         return f"{local} (sin repo de datos en esta maquina: no se publica)"
     commit = publish(payload=payload)
+    from .nightscore import record_missing, record_publication
     if commit:
         # LO QUE SE PUBLICO, guardado para la nota de manana (`nightscore`). El
         # runner clona el repo de datos con profundidad 1: a la manana siguiente
         # la version de las 16 UTC ya no esta en su disco. Solo si hubo commit:
         # lo que no llego al repo no lo vio nadie.
-        from .nightscore import record_publication
         record_publication(payload)
-    return commit or "la prevision no ha cambiado"
+    # Y lo que otra pasada publico sin llegar a anotarlo, haya commit ahora o no.
+    rescued = record_missing(repo)
+    return ((commit or "la prevision no ha cambiado")
+            + (f" (anotadas las que faltaban: {rescued})" if rescued else ""))
 
 
 def _job_cloudmap():

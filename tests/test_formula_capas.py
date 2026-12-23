@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from astroweather import formulashadow, gates, rooflayers, tonight, webexport
+from astroweather import formulashadow, gates, health, rooflayers, scheduler, tonight, webexport
 from astroweather import nightscore as NS
 from astroweather.archive import write_canonical
 from astroweather.roofcalibration import RoofCalibrator
@@ -622,11 +622,11 @@ def _scores(n, vigente=.7, capas=.9):
                "capas": capas if i % 4 else 1 - capas}})} for i, d in enumerate(nights)}
 
 
-def test_el_resumen_compara_las_dos_con_su_intervalo(tmp_path):
+def test_el_resumen_compara_las_dos_con_su_intervalo():
     scores = _scores(12)
     scores[dt.date(2026, 12, 31)] = {"roof_opened": None, "shadow_json": '{"0": {}}'}
     scores[dt.date(2026, 12, 30)] = {"roof_opened": True, "shadow_json": None}
-    block = formulashadow.summary(scores, tmp_path, NOW)
+    block = formulashadow.summary(scores)
     zero = block["por_antelacion"][0]
     assert (zero["noches"], zero["noches_abiertas"]) == (12, 9)
     assert zero["aciertos"] == {"vigente": 12, "capas": 12}
@@ -634,17 +634,26 @@ def test_el_resumen_compara_las_dos_con_su_intervalo(tmp_path):
     assert zero["dif_brier"] == pytest.approx(-0.08)          # negativo: gana capas
     assert zero["dif_brier_ic95"][0] <= -0.08 <= zero["dif_brier_ic95"][1]
     assert block["por_antelacion"][4] == {"dias": 4, "noches": 0}
-    few = formulashadow.summary(_scores(9), tmp_path, NOW)["por_antelacion"][0]
+    few = formulashadow.summary(_scores(9))["por_antelacion"][0]
     assert few["dif_brier_ic95"] is None
 
 
-def test_el_resumen_avisa_si_la_sombra_se_para(archive, frozen):
-    assert formulashadow.summary({}, archive, NOW)["nivel"] == "aviso"
+def test_si_la_sombra_se_para_lo_dice_la_salud(archive, frozen, monkeypatch):
+    """Con lo que archiva `run` de verdad: una fila escrita a mano a la medida del
+    filtro de `health.SOURCES` no probaria que el filtro las reconoce."""
+    def silent(hours):
+        now = NOW + dt.timedelta(hours=hours)
+        done = dict.fromkeys(scheduler.JOBS, now)       # `run` no falla nunca: siempre hecho
+        return health.source_block(now, health.newest_data(archive, now), done)["calladas"].get("sombra")
+
+    assert "ningun dato archivado" in silent(0)["motivo"]
+    with monkeypatch.context() as broken:
+        broken.setattr(rooflayers, "night_layers", lambda *a, **k: 1 / 0)
+        assert "salieron con la vigente" in formulashadow.run(root=archive, now=NOW)
+    assert silent(0)["nivel"] == "aviso"                # hay filas, y ninguna es de capas
     formulashadow.run(root=archive, now=NOW)
-    newest = formulashadow.newest_pass(archive)
-    for hours, level in ((0, "ok"), (12, "ok"), (14, "aviso")):     # va cada 6 h
-        later = newest + dt.timedelta(hours=hours)
-        assert formulashadow.summary({}, archive, later)["nivel"] == level
+    assert silent(0) is None and silent(17) is None     # va cada 6 h
+    assert silent(19)["motivo"].startswith("sin dato nuevo desde el 10-12-2026 14:00 UTC")
 
 
 def test_la_nota_del_dia_guarda_la_sombra_y_no_la_pierde(archive, monkeypatch):
@@ -682,7 +691,7 @@ def test_las_notas_viejas_sin_la_columna_se_siguen_leyendo(tmp_path):
     assert NS.merge(_score_row(), merged)["shadow_json"] == text      # y no se pierde
     write_canonical([_score_row(shadow_json=text, scored_utc=NOW + dt.timedelta(days=1))],
                     dataset="night_scores", site_id=NERPIO.site_id, root=tmp_path)
-    block = formulashadow.summary(NS.latest_scores(tmp_path), tmp_path, NOW)
+    block = formulashadow.summary(NS.latest_scores(tmp_path))
     assert block["por_antelacion"][0]["noches"] == 1
 
 

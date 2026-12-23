@@ -92,6 +92,7 @@ def test_h2_job_publish_pasa_a_record_publication_el_payload_saneado(monkeypatch
     monkeypatch.setattr(webpublish, "publish", lambda **k: "abc123")
     monkeypatch.setattr(nightscore, "record_publication",
                         lambda payload, *a, **k: visto.setdefault("r", payload))
+    monkeypatch.setattr(nightscore, "record_missing", lambda repo: 0)      # `tmp_path` no es un clon
     scheduler._job_publish()
     for clave in ("w", "r"):
         json.dumps(visto[clave], allow_nan=False)      # lanza si queda un NaN
