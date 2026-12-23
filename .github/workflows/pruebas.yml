@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        parte: [0, 1, 2, 3, 4, 5, 6, 7]
+        parte: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -41,4 +41,22 @@ jobs:
             exit 1
           fi
       - run: python .github/pruebas/datos_inventados.py
-      - run: python .github/pruebas/grupo.py ${{ matrix.parte }} 8
+      - run: python .github/pruebas/grupo.py ${{ matrix.parte }} 10
+
+  # Lo unico que pide photutils: el medidor de FWHM, que se lanza a mano. Aparte, para que
+  # lo demas corra con las librerias del colector y ni una mas.
+  fwhm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-colector.txt
+      - run: pip install --quiet -r requirements-colector.txt
+      - run: pip install --quiet "pytest~=9.1.1" "photutils~=3.0.0"
+      - run: python -m pytest -q -rs tests/test_fwhm.py
