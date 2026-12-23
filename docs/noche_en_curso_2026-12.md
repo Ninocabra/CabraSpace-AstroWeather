@@ -191,10 +191,11 @@ En los dos últimos casos la web pinta `noche.json`, como hasta ahora. Ejemplo r
 - **Si falla,** `ahora.json` sale igual, sin la clave, y el error queda en el log.
 - **No se guarda nada nuevo.** Cada bloque publicado queda en el historial git de `ahora.json`, y además se rehace desde
   el archivo, porque sus entradas están allí con su hora: el techo (`measurements`), el «Safe/Unsafe» (las páginas de
-  `raw/`) y lo publicado (`night_publications`). Comprobado con los 1.287 `ahora.json` nocturnos
-  publicados desde el 27-10 que tienen su pasada en el archivo: 1.245 dan el bloque idéntico, cifra a cifra. De los otros
-  42, en 39 la pasada acababa de publicar previsión nueva y el archivo usa la anterior; en 3 el techo o la seguridad se
-  leyeron distintos con segundos de diferencia. Un almacén más serían miles de ficheros al año para repetir lo mismo.
+  `raw/`) y lo publicado (`night_publications`). Comprobado con los 1.287 `ahora.json` nocturnos publicados desde el
+  27-10 que tienen su pasada en el archivo: 1.238 dan las mismas horas, cifra a cifra. En 33 la pasada acababa de
+  publicar previsión nueva y el archivo usa la anterior; en 16 la página de AstroCamp vino incompleta o distinta en una
+  de las dos lecturas (la web y el archivo la bajan por separado, con segundos de diferencia). Lo que de verdad se
+  publicó está siempre en el historial git. Un almacén más serían miles de ficheros al año para repetir lo mismo.
 
 ## 6. Límites y cosas vistas de paso
 
@@ -205,7 +206,11 @@ En los dos últimos casos la web pinta `noche.json`, como hasta ahora. Ejemplo r
    el 25-11 (viento) se publicó 0 % casi toda la noche; el techo estuvo abierto en 14 de 18 y en 7 de 23 pasadas. Aquí
    se respeta la puerta; el sitio de revisarlo es `gates.py`.
 3. **El «Safe/Unsafe» no se archiva** en `measurements`: solo está en las páginas crudas. Para el examen se sacó de ahí.
-4. **Mejora posible, sin hacer:** entre el ocaso y 30 min después, «cerrado» con «Unsafe» sí informa (abierto a la hora
+4. **Si no hay previsión de racha, lluvia ni CAPE, `noche.json` publica `seguro_para_abrir: true`** y el hueco solo se
+   cuenta en un aviso de `confianza.avisos` (`gates.evaluate` da «ok» a lo que no tiene dato). Desde aquí no se
+   distingue de una puerta comprobada. No ha pasado en ninguna de las 422 publicaciones. Si `gates.py` publicara `null`,
+   este bloque ya lo diría (`prevision_incompleta`) y no corregiría.
+5. **Mejora posible, sin hacer:** entre el ocaso y 30 min después, «cerrado» con «Unsafe» sí informa (abierto a la hora
    el 10 % de las veces, 31 noches). Se vio con el examen ya abierto; cambiar la regla por eso sería afinar con las
    mismas noches con las que se juzga. Hay que probarla con noches nuevas.
-5. Son 54 noches de otoño e invierno. En verano, con noches cortas y tormentas, no está medido.
+6. Son 54 noches de otoño e invierno. En verano, con noches cortas y tormentas, no está medido.
