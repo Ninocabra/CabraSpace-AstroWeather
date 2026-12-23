@@ -5,6 +5,8 @@ Every case here is a mistake the page actually invites.
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from astroweather.site import NERPIO
 from astroweather.workers.scrape_astrocamp import parse, to_rows, _sky_verdict
 
@@ -87,3 +89,48 @@ def test_roof_state_drives_the_censoring_flag():
     assert roof["roof_open"] is True          # S1R2 is open in the fixture
     assert roof["censored"] is False
     assert roof["quality_flags"] == "open=1/2"
+
+
+def _page(sky, log, at=NOW, sensor="4"):
+    """La pagina con la franja de estado (`Sky (n)`) y el log que se pidan."""
+    stamp = (at - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+    strip = f"<th>Sky ({sensor})</th><td bgcolor=red>{sky}</td>" if sky else ""
+    lines = f"<tr><td>{stamp}<td>Status: Safe.  Sky1(4) is {log}..</tr>" if log else ""
+    return (f"<table><tr><th>Humidity (1)</th><td bgcolor=green>Dry</td>{strip}</tr></table>"
+            "<table><tr><th>Cloud<th>Date time<th>SkyTemp<th>Temp<th>S.I.</tr>"
+            f"<tr><td>{sensor}<td>{stamp}<td>-2.00<td>10.00<td>3.1</tr></table>"
+            f"<table><tr><th>Date time<th>AstroCamp Safety log</tr>{lines}</table>")
+
+
+@pytest.mark.parametrize("sky, log, expected", [
+    ("Cloudy", None, False),       # se guardaba nulo: la lectura dejaba de contar
+    ("Cloudy", "Clear", False),    # se guardaba despejado: la verdad al reves
+    ("Cloudy", "Cloudy", False),
+    ("Clear", None, True),
+    ("Clear", "Cloudy", True),
+    (None, "Clear", True),         # el sensor calla: el log es el respaldo
+    (None, "Cloudy", False),
+    (None, None, None),
+])
+def test_the_sensor_own_verdict_wins_over_the_log(sky, log, expected):
+    """`False or x` es `x`: un "nublado" del sensor no es una falta de dato."""
+    rows = to_rows(parse(_page(sky, log)), NERPIO, NOW)
+    flags = [r["clear_flag"] for r in rows if r["instrument_type"] == "CloudWatcher"]
+    assert flags == [expected]
+
+
+def test_an_archived_page_is_judged_at_the_time_it_was_retrieved():
+    """Releer el crudo de hace meses tiene que dar las mismas filas que aquel dia:
+    contra el reloj de pared todo saldria caducado y no daria ninguna."""
+    then = datetime(2026, 9, 10, 0, 2, 4, tzinfo=timezone.utc)
+    rows = to_rows(parse(_page("Cloudy", None, at=then)), NERPIO, then)
+    assert [r["instrument_type"] for r in rows] == ["CloudWatcher"]
+    late = to_rows(parse(_page("Cloudy", None, at=then)), NERPIO, then + timedelta(hours=1))
+    assert late == [], "un sensor congelado sigue sin entrar"
+    # La estacion, igual: una viva y una congelada.
+    page = parse(PAGE)
+    page["meteo"] = [{**page["meteo"][0], "id": name, "t_utc": then - timedelta(minutes=age)}
+                     for name, age in (("meteo1", 1), ("meteo9", 60))]
+    stations = [r["instrument_id"] for r in to_rows(page, NERPIO, then)
+                if r["instrument_type"] == "WeatherStation"]
+    assert stations == ["meteo1"]

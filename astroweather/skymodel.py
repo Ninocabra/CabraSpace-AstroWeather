@@ -92,8 +92,11 @@ class ClearSky:
 
 def predict(times: list[datetime], site: Site = NERPIO,
             *, dark_sky_mag: float | None = None,
-            extinction_k: float = 0.18) -> list[ClearSky]:
+            extinction_k: float = 0.18, root=None) -> list[ClearSky]:
     """Clear-sky brightness at the zenith for each time.
+
+    `root` is the archive being re-read: its measured floor (`sky_floor.json`)
+    travels with it. Default, the engine's own `data/`.
 
     Vectorised over the whole list: the ephemerides dominate the cost, and the
     archive is measured in hundreds of thousands of samples.
@@ -101,7 +104,7 @@ def predict(times: list[datetime], site: Site = NERPIO,
     # The floor now carries the site's measured zodiacal and airglow terms
     # instead of a single assumed number (skybackground.py).
     from .skybackground import budget as _sky_budget
-    floors = ([b.total_mag for b in _sky_budget(times, site)]
+    floors = ([b.total_mag for b in _sky_budget(times, site, root=root)]
               if dark_sky_mag is None else None)
     dark_sky_mag = dark_sky_mag if dark_sky_mag is not None else site.b_ref_mag
     when = Time([t.astimezone(timezone.utc) for t in times])

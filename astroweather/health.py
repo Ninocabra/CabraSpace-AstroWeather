@@ -4,11 +4,12 @@ decidio la curva?
 POR QUE EXISTE (26-10-2026). El retroanalisis encontro dos fallos que llevaban
 semanas sin que nada avisara: desde el 30-09 el colector solo leia el techo y
 el CloudWatcher 2-4 veces al dia (octubre: 45 lecturas de techo contra 608 en
-septiembre, M11), y la allsky da 0 estrellas desde las 03 UTC todas las noches
-(M13). Los dos se ven en una consulta de un segundo; lo que faltaba era que
-alguien la hiciera cada dia. Esto la hace en cada pasada del colector y deja el
-resultado en `estado_colector.json` (bloque `salud`) y, cuando cambia algo que
-importa, en `marcador.json` del repo de datos para que la web lo pinte.
+septiembre, M11), y la allsky parecia apagarse cada madrugada (M13, que resulto
+ser nuestra: se leian sus horas UTC como hora de Madrid). Los dos se ven en una
+consulta de un segundo; lo que faltaba era que alguien la hiciera cada dia. Esto
+la hace en cada pasada del colector y deja el resultado en `estado_colector.json`
+(bloque `salud`) y, cuando cambia algo que importa, en `marcador.json` del repo de
+datos para que la web lo pinte.
 
 LAS FUENTES CALLADAS (23-12-2026). El polvo llevaba un mes sin un dato y AEMET 18
 dias, y este bloque no decia nada: solo miraba cinco sensores. Ahora cada fuente
@@ -34,13 +35,16 @@ import os
 import re
 from pathlib import Path
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from . import nighttruth as NT
 from .numeros import finito, volcar
+from .site import NERPIO
 
 UTC = dt.timezone.utc
+LOCAL = ZoneInfo(NERPIO.timezone)
 logger = logging.getLogger("astroweather.health")
 VERSION = 2          # 2 (23-12-2026): bloques `fuentes` y `credenciales`
 FILENAME = "salud.json"
@@ -91,22 +95,23 @@ CADENCE_RED = 0.25
 SENSOR_DAYS = 7
 
 # --- la allsky que se apaga ------------------------------------------------------
-# M13: 0 estrellas desde las 03 UTC todas las noches, tambien las limpias. Se
-# cuenta en las ultimas 7 noches cuantas tienen ese corte: la mediana de las
+# ¿Se queda sin estrellas antes de que acabe la noche astronomica? Se cuenta en
+# las ultimas 7 noches cuantas tienen ese corte: la mediana de las
 # horas oscuras anteriores con >= 100 estrellas (el umbral de la verdad: habia
 # cielo) y, desde una hora y hasta el final de la noche astronomica, cada hora
-# con menos del 5 % de esa mediana. Medido sobre el archivo: del 13 al 19-09, 5
-# de 7 noches cortan a las 03 UTC (0, 0, 0, 2 y 1 estrellas contra medianas de
-# 100 a 1.300 antes); del 19 al 25-10 solo 2 (la camara llega a las 04 UTC con
-# 79-216 estrellas en las demas): el corte de M13 no se ve esta semana. Una nube
-# que entra a la misma hora y se queda hasta el alba noche tras noche es
-# rarisima; la camara apagada, no.
+# con menos del 5 % de esa mediana. Una nube que entra y se queda hasta el alba
+# tambien da un corte, pero no noche tras noche; una camara apagada, si. Por eso
+# avisa con 3 o mas de 7, y no es rojo.
 #
-# Desde el 27-10-2026 el corte HABITUAL no avisa: es la camara de AstroCamp
-# parando a su hora del reloj local (04:54-06:13 en 45 noches; el 25-10 salto
-# una hora en UTC con el cambio de hora), y la verdad ya lo esquiva
-# (`nighttruth.allsky_hour_valid`, hasta las 05:00 locales). Avisa el corte que
-# cae DENTRO de esa ventana, con 3 o mas de 7: eso si se come verdad. No es rojo.
+# Desde el 23-12-2026 no hay corte "habitual" que perdonar. El que se veia cada
+# madrugada (M13) era el amanecer, leido una o dos horas antes de su hora: las
+# etiquetas de la camara son UTC y se tomaban por hora de Madrid. TODO corte de
+# aqui cae en noche astronomica y se come verdad, asi que `noches_con_corte` y
+# `noches_con_corte_temprano` valen lo mismo; se dejan las dos claves porque el
+# formato publicado es estable.
+#
+# Las filas guardadas con la hora corrida (`nighttruth.ALLSKY_DATED`) no se miran: su
+# "corte" es el amanecer y daria un aviso falso. Se dice cuantas noches quedan fuera.
 ALLSKY_NIGHTS = 7
 ALLSKY_CUT_WARN = 3
 ALLSKY_CUT_FRACTION = 0.05
@@ -375,24 +380,27 @@ def sensor_block(root: Path, now: dt.datetime, scan: dict[str, list] | None = No
 
 
 def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
-    """¿Se apaga la allsky de madrugada? (M13)."""
+    """¿Se queda la allsky sin estrellas antes de que acabe la noche astronomica?"""
     import duckdb
     globs = _recent_globs(root, now)
     nights = [now.date() - dt.timedelta(days=i) for i in range(ALLSKY_NIGHTS, 0, -1)]
     frames = NT.night_frames(nights)
     by_hour: dict[dt.datetime, float] = {}
+    undated: set[dt.datetime] = set()
     if globs:
         files = "[" + ", ".join(f"'{g}'" for g in globs) + "]"
         con = duckdb.connect()
         con.execute("SET TimeZone = 'UTC'")
         rows = con.execute(f"""
-            SELECT date_trunc('hour', t_utc), median(star_count), count(*)
-            FROM (SELECT DISTINCT t_utc, star_count FROM read_parquet({files}, union_by_name=true)
+            SELECT date_trunc('hour', t_utc), dated, median(star_count), count(*)
+            FROM (SELECT DISTINCT t_utc, star_count, {NT.ALLSKY_DATED} AS dated
+                  FROM read_parquet({files}, union_by_name=true)
                   WHERE instrument_type = 'ALLSKY' AND star_count IS NOT NULL AND t_utc >= ?)
-            GROUP BY 1
+            GROUP BY 1, 2
         """, [frames[nights[0]]["sunset"]]).fetchall()
-        by_hour = {NT.hour_key(h): float(m) for h, m, n in rows if n >= 20}
-    cuts, looked = [], 0
+        by_hour = {NT.hour_key(h): float(m) for h, dated, m, n in rows if dated and n >= 20}
+        undated = {NT.hour_key(h) for h, dated, _, _ in rows if not dated}
+    cuts, looked, skipped = [], 0, 0
     for n in nights:
         f = frames[n]
         if not f["dusk"] or not f["dawn"]:
@@ -401,6 +409,7 @@ def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
                  if f["dusk"] <= NT.aware(h) + dt.timedelta(minutes=30) <= f["dawn"]]
         seen = [(h, by_hour[h]) for h in hours if h in by_hour]
         if len(seen) < 4:
+            skipped += any(h in undated for h in hours)
             continue
         looked += 1
         # La hora desde la que todo cae por debajo del 5 % de lo de antes, hasta
@@ -416,20 +425,20 @@ def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
                 break
         if start is not None:
             cuts.append(start)
-    early = [c for c in cuts if NT.allsky_hour_valid(c)]
-    level = "aviso" if len(early) >= ALLSKY_CUT_WARN else "ok"
-    local = [NT.aware(c).astimezone(NT.ALLSKY_TZ).hour for c in cuts]
+    level = "aviso" if len(cuts) >= ALLSKY_CUT_WARN else "ok"
+    local = [NT.aware(c).astimezone(LOCAL).hour for c in cuts]
     hour = max(set(local), key=local.count) if local else None
-    if early:
-        motivo = (f"{len(early)} de {looked} noches sin estrellas antes de las "
-                  f"{NT.ALLSKY_LAST_LOCAL_HOUR:02d}:00 locales: se come horas de verdad")
-    elif cuts:
-        motivo = (f"corte habitual de la camara hacia las {hour:02d} locales en {len(cuts)} de "
-                  f"{looked} noches, fuera de la ventana de verdad")
+    if cuts:
+        motivo = (f"{len(cuts)} de {looked} noches sin estrellas desde las {hour:02d} locales "
+                  f"hasta el alba: " + ("la camara puede estar apagandose" if level == "aviso"
+                                        else "lo normal si entro nube"))
     else:
         motivo = "sin cortes de madrugada"
+    if skipped:
+        motivo = (f"{motivo}; " if looked else "") + (
+            f"{skipped} noches sin mirar: su allsky sigue guardada con la hora corrida")
     return {"nivel": level, "noches_miradas": looked, "noches_con_corte": len(cuts),
-            "noches_con_corte_temprano": len(early), "hora_corte_local": hour,
+            "noches_con_corte_temprano": len(cuts), "hora_corte_local": hour,
             "motivo": motivo}
 
 

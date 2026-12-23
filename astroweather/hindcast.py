@@ -48,9 +48,10 @@ la medida detectar el efecto POR CONSTRUCCION?). Medido aqui, no supuesto:
   "nublado" con cielo limpio cuando el cielo esta calido (01-09: -5 C de cielo
   con 400 estrellas en la allsky). Cada 30 min hasta el 28-09; desde el 30-09
   el colector solo raspa 2-3 veces por noche.
-* Allsky (`star_count`): estrellas detectadas por hora. Cae a 0 todas las
-  noches desde las 03 UTC (no es nube), asi que solo vale de 19 a 03 UTC. El
-  umbral sale del valle de su distribucion bimodal, no de cuadrar nada.
+* Allsky (`star_count`): estrellas detectadas por hora, en noche cerrada. El
+  umbral sale del valle de su distribucion bimodal, no de cuadrar nada. (El
+  informe del 26-10-2026 la cortaba a las 03 UTC: eran sus horas, mal leidas
+  hasta el 23-12-2026. Ver `nighttruth.ALLSKY_CLEAR_STARS`.)
 * Consenso: mayoria de las disponibles, con al menos dos y sin empate. Es un
   constructo pragmatico y se declara como tal; cada tabla va tambien contra el
   fotometro solo, que es la verdad con la que se entrena el producto.
@@ -83,7 +84,7 @@ from .asof import NWP_LATENCY, AsOf, raw_ensemble_asof, raw_forecast_asof  # noq
 from .skill import (  # noqa: F401
     RESAMPLES, SEED, NightBootstrap, auc, brier, bss, fit_logistic, sigmoid)
 from .nighttruth import (  # noqa: F401
-    ALLSKY_CLEAR_STARS, DECISION_HOUR_UTC, allsky_hour_valid, OPEN_HOURS_MIN, aware,
+    ALLSKY_CLEAR_STARS, DECISION_HOUR_UTC, OPEN_HOURS_MIN, aware,
     file_history, gated_usable, git, hour_ephemeris, hour_key, night_frames, night_of,
     parse_publication, pick_publication, sensor_truths)
 from . import nighttruth as _truth
@@ -113,8 +114,8 @@ WN_PRODUCT_FROM = dt.datetime(2026, 9, 25, 12, tzinfo=dt.timezone.utc)
 
 LEAD_BUCKETS = ((0, 12), (12, 24), (24, 49))
 LEAD_LABELS = ("0-12 h", "12-24 h", "24-48 h")
-# DECISION_HOUR_UTC (16), OPEN_HOURS_MIN (2 h) y el corte de la allsky (19-03 UTC,
-# 100 estrellas) viven en `nighttruth.py`, con su porque.
+# DECISION_HOUR_UTC (16), OPEN_HOURS_MIN (2 h) y el umbral de la allsky (100
+# estrellas) viven en `nighttruth.py`, con su porque.
 # Ridge de los ajustes prequenciales, sobre variables en fraccion 0-1. Solo
 # estabiliza las primeras noches (separacion perfecta); no se ha barrido.
 RIDGE = 1.0
@@ -454,7 +455,7 @@ def analyse(archive: Path = ARCHIVE, data_repo: Path = DATA_REPO,
                         for k, v in T.items()}
 
     # distribucion de la allsky (de donde sale el umbral)
-    values = np.array([s for h, s in sky_raw.items() if deep(h) and allsky_hour_valid(h)])
+    values = np.array([s for h, s in sky_raw.items() if deep(h)])
     bands = [(0, 30), (30, 100), (100, 300), (300, 1e9)]
     R["allsky_bands"] = [(lo, hi, int(((values >= lo) & (values < hi)).sum())) for lo, hi in bands]
 
@@ -1237,6 +1238,11 @@ M1_DONE = '**HECHA el 26-10-2026** (CHANGELOG): curva horaria de dos parámetros
 M6_DONE = '**HECHA el 26-10-2026** (CHANGELOG): solo cuentan, para la ventana, la probabilidad de abrir y las horas esperadas, las casillas con el Sol < −18° a la media hora (la constante de M1); la casilla que cruza −18° cuenta en proporción, así que la suma no puede pasar de la noche astronómica. Rejilla y JSON publicados igual (campo nuevo `horas_utilizables_rejilla`, aditivo). Medido con `python -m astroweather.hindcast --m6` sobre las 42 noches del 05-09 al 25-10 (control: sin M6 reproduce m1_resultados.json con diferencia 0): horas esperadas mayores que la noche astronómica en 17 de 42 noches (hasta ×1.28) → 0 (máximo ×0.89); ventanas fuera de la noche astronómica 13 → 0; en las 207 publicaciones (esta noche y la siguiente), ventanas que acaban tras el orto 13 + 26 → 0. NO cambia ningún veredicto de las 42 noches (Brier 0.119 → 0.122, +0.003 [−0.003, +0.011]; acierto 0.83 igual): el 28-09 sigue siendo falsa alarma (0.89 → 0.85, ventana 06-08 → 03:00-04:35 UTC), 27-09 y 19-10 no se mueven. Las horas esperadas bajan de sesgo −1.7 [−2.9, −0.5] a −4.0 [−5.2, −2.7] h contra las horas de techo de la tabla, que incluyen la apertura en crepúsculo; contra las horas abiertas con el Sol < −18° (24 noches con lecturas) de +0.6 [−0.7, +1.9] a −1.9 [−3.1, −0.7] h: la curva de M1 es conservadora (tope 0.89) y las horas de crepúsculo lo tapaban. Cifras: `verificacion_2026-10-26/m6_resultados.json`.'
 M7_DONE = '**HECHA el 27-10-2026** (CHANGELOG): la curva la dice `tonight.report`, que es quien la elige, y cada fila de `astroweather` lleva `curve_truth`, `curve_model` y `curve_fitted_at` (columnas nuevas, nulas en lo archivado antes); `provider_model_version` nombra la curva usada. `Curves.classify` lee el régimen cuando la fila lo trae y solo lo reconstruye en las filas viejas.'
 M8_DONE = '**HECHA el 27-10-2026** (CHANGELOG): `p_despejado` se queda (la web lo lee) y cada hora lleva al lado `p_techo_abierto` o `p_cielo_despejado` según la verdad terreno de su noche; el JSON publica `campos_hora` con el significado de cada campo, y el README lo tabula.'
+M13_DONE = (
+    "**HECHA el 23-12-2026** (CHANGELOG): las etiquetas de la cámara son UTC y se leían como hora de "
+    "Madrid, así que todo quedaba guardado dos horas antes en verano y una en invierno. El «apagado» "
+    "de las 03 UTC era el amanecer, y el salto de una hora del 25-10, nuestro cambio de hora y no el "
+    "suyo. Corregidos la lectura y el histórico; la allsky vuelve a contar toda la noche cerrada.")
 M16_DONE = '**HECHA el 27-10-2026** (CHANGELOG): la regla vive en `asof.py` (`AsOf.issued`, `AVAILABLE_AT_SQL`, la media del EPS por recogida). El marcador puntúa los modelos vivos de Open-Meteo y el EPS por recogida (ECMWF 0,25 crudo, D0: Brier 0,2247 → 0,2557, AUC 0,702 → 0,659: la vista era optimista); `queries.connect(as_of=...)` pregunta la vista a una hora. La curva del techo ya elegía por recogida desde M1 y no cambia (275 pares idénticos antes y después; con la vista cambiarían 155). La previsión viva que entra en `calibration.training_rows` (la curva del fotómetro y su examen `nube_curva`), también por recogida desde el 27-10-2026: cambia la nube en 1777 de 2357 pares vivos, la curva se mueve menos de 0,003 de probabilidad y el examen del 26-10 decide lo mismo (`docs/m16_curva_fotometro.md`).'
 
 
@@ -2632,8 +2638,7 @@ def render_report(R: dict, fig_dir: str) -> str:
       "noche, allsky ~400 estrellas con Luna al 75 %, fotómetro despejado, ECMWF 0-13 %. El "
       "techo NO abrió (1 h): AstroCamp decide con este sensor. Causa NO VERIFICADA (humedad o "
       "calima; no hay PM2.5 esa noche).")
-    w("- **Allsky**: 0 estrellas desde las 03 UTC todas las noches (no es nube; mediana 0 en las "
-      "15 noches limpias), así que solo cuenta de 19 a 03 UTC. Umbral: 100 estrellas, el valle "
+    w("- **Allsky**: cuenta toda la noche cerrada (Sol < −18°). Umbral: 100 estrellas, el valle "
       "de su distribución: " + ", ".join(f"{lo:.0f}-{'∞' if hi > 1e8 else f'{hi:.0f}'}: {n} h"
                                           for lo, hi, n in R["allsky_bands"]) +
       ". Con Luna llena alta y cirros baja de 100 (26-09) aunque el techo estuvo abierto.")
@@ -3003,7 +3008,7 @@ def render_report(R: dict, fig_dir: str) -> str:
         f"{ac.get('n', 0)} horas; cada tabla dice sus horas y noches; las cuatro figuras se "
         f"generaron y se miraron.")
     w("4. **¿De dónde sale cada constante?** Medidas aquí: el umbral de la allsky (valle de la "
-      "distribución) y su corte de las 03 UTC. Por definición: «abrió» = 2 h (la ventana del "
+      "distribución). Por definición: «abrió» = 2 h (la ventana del "
       "veredicto). Supuestas y NO medidas: la hora de decisión (16 UTC), la latencia de 7 h de "
       "una pasada para WeatherNext, el ridge de 1,0 y el mínimo de 8 noches de los ajustes prequenciales, y "
       "la regla del consenso.")
@@ -3113,9 +3118,7 @@ def render_report(R: dict, fig_dir: str) -> str:
       f"pasadas no se piden nunca. Octubre: {oct_.get('horas_fotometro', 0)} de "
       f"{oct_.get('horas_oscuras', 0)} horas oscuras. STARS4ALL las sirve: es recuperable con un "
       f"relleno de octubre, y el arreglo es pedir los últimos N días enteros.")
-    w("**M13. La allsky se apaga a las 03 UTC** (0 estrellas todas las noches): media noche sin la "
-      "verdad más independiente. Revisar la captura en el servidor de AstroCamp (NO VERIFICADO "
-      "si es exposición, horario o rocío).")
+    w("**M13. La allsky no se apagaba: leíamos mal su hora.** " + M13_DONE)
     w("**M14. WeatherNext de octubre fuera del archivo hasta que cierre el mes** "
       "(`archivepush.py:82` y `:102-107`, por diseño) y sin las pasadas del 29-09. Hasta el "
       "01-11 solo se puede puntuar lo que pasó por nuestra fila archivada (noche siguiente).")
@@ -3152,8 +3155,8 @@ def render_report(R: dict, fig_dir: str) -> str:
     w(f"- **Plausible, no medido**: que las {len(unknown)} noches sin verdad de techo (29-09 a "
       f"07-10) fueran casi todas cierres; que el CloudWatcher del 01-09 marcara nublado por humedad o calima; el desglose "
       "del déficit de horas esperadas.")
-    w("- **NO VERIFICADO**: la causa de la caída de cadencia del colector; la causa del apagado "
-      "de la allsky a las 03 UTC; que ICON siga ganando fuera de este otoño.")
+    w("- **NO VERIFICADO**: la causa de la caída de cadencia del colector; "
+      "que ICON siga ganando fuera de este otoño.")
     w("")
     w("Reproducir: `python -m astroweather.hindcast` desde el repo del motor (lee "
       "`../AstroWeather-Archive` y `../AstroWeather-Data`, o `ASTROWEATHER_ARCHIVE_REPO` / "

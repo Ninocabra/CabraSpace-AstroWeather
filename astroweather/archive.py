@@ -20,7 +20,14 @@ import pyarrow.parquet as pq
 
 from .schema import SCHEMAS, CLAVES_OBLIGATORIAS, RANGOS
 
-PIPELINE_VERSION = "0.2.0"   # 0.2.0: FWHM por ajuste gaussiano (0.1.0 usaba momentos, ~30% alto)
+# 0.2.0: FWHM por ajuste gaussiano (0.1.0 usaba momentos, ~30% alto).
+# 0.3.0 (23-12-2026): el veredicto propio del CloudWatcher manda sobre el log (un
+# "nublado" se guardaba como nulo) y las etiquetas de la allsky se leen en UTC (se
+# leian en hora de Madrid). `tools/rehacer_sensores.py` reconoce por esta version lo
+# que ya esta bien; bajarla haria que volviera a corregir lo corregido.
+PIPELINE_VERSION = "0.3.0"
+# La primera version que lee bien esos dos sensores.
+SENSORS_FIXED = (0, 3, 0)
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
 

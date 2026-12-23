@@ -77,6 +77,76 @@ Formato, examen y límites: `docs/noche_en_curso_2026-12.md`.
 
 ---
 
+## 23-12-2026 — Dos sensores mal leidos desde agosto, y M13 refutado
+
+**CloudWatcher.** `to_rows` hacia `veredicto_del_sensor or veredicto_del_log`: un
+"nublado" del sensor (`False`) caia al log y se guardaba nulo, o despejado si el log
+lo decia. Ahora manda el sensor y el log solo responde cuando el sensor calla
+(`scrape_astrocamp._clear_flag`). En el archivo: 430 nublados perdidos y 21
+invertidos. Ademas, la frescura de una lectura se juzga a la hora de la recogida, no
+a la del reloj, para que releer el crudo de lo mismo que se leyo en vivo.
+
+**Allsky.** Sus etiquetas `HH:MM:SS` son UTC, no hora de Madrid. Medido en 526
+recogidas con crudo: la ultima etiqueta cae 0-47 s antes de la recogida en UTC, y
+7.200 / 3.600 s despues leida en hora local (verano / invierno). Todo estaba guardado
+2 h antes de su hora en verano y 1 h en invierno, y 33.603 filas, un dia en el futuro.
+Si el servidor cambiase de huso, `fetch_allsky._timestamps` lo rechaza en vez de
+fechar mal (el crudo ya esta guardado).
+
+**M13 queda refutado.** La camara no "para a su hora del reloj local": el corte era el
+amanecer, leido antes de su hora, y el salto del 25-10 era nuestro cambio de hora. Con
+las horas bien, las 159 horas de noche cerrada que se tiraban valen lo mismo que las
+demas (kappa 0,541 contra 0,560 con el CloudWatcher; 0,545 contra 0,578 con el techo).
+Fuera `allsky_hour_valid`: la acota la noche cerrada. `salud.allsky_corte` conserva sus
+claves, pero ya no perdona ningun corte "habitual"; con el archivo corregido no habria
+avisado ninguno de los 110 dias del 05-09 al 23-12 (maximo, 2 noches de 7). El umbral de
+100 estrellas se vuelve a medir y no se cambia (`nighttruth.ALLSKY_CLEAR_STARS`).
+
+**El historico.** `tools/rehacer_sensores.py` lo rehace desde el crudo (en seco salvo
+`--aplicar`; se puede repetir) y `tools/comprobar_sensores.py`, que no comparte codigo
+con el motor, lo comprueba. Medido sobre una COPIA del archivo del 23-12:
+
+| | antes | despues |
+|---|---|---|
+| CloudWatcher, horas de noche cerrada (nubladas) | 738 (180) | 846 (292) |
+| allsky, horas de noche cerrada (nubladas) | 808 (215) | 1.002 (285) |
+| kappa contra el techo: CloudWatcher | 0,875 | 0,918 |
+| kappa contra el techo: allsky | 0,532 | 0,575 |
+| kappa contra el techo: consenso | 0,674 | 0,741 |
+| voto de la noche igual a "el techo abrio" | 88 de 97 | 91 de 100 |
+
+Se rehace la nota de 110 noches de 116 y 10 cambian de voto. No cambian ni el fotometro
+(0 noches), ni lo publicado, ni sus aciertos (se miden contra el techo), ni las curvas
+(se ajustan con el fotometro y el techo).
+
+**El suelo del cielo viaja con su archivo.** `observed_clear_hours(root=...)` leia las
+medidas de `root` y el suelo, siempre, de `data/sky_floor.json`; sin ese fichero caia
+callada a la constante 21,71 (el archivo mide 22,06). En una copia del repo sin `data/`,
+la primera version de la herramienta movio asi el fotometro de 44 noches. Ahora el suelo
+sale de `root`, la constante se avisa en el log, y `rehacer_sensores.py` usa el fotometro
+de control: si falta el suelo o lo recalculado no da lo que dice cada nota, se niega
+antes de escribir. En produccion los dos sitios son el mismo y nada cambia.
+
+**Mientras el archivo no este corregido**, las filas de la allsky anteriores a la 0.3.0 no
+cuentan (`nighttruth.ALLSKY_DATED`): ni en la verdad de la noche ni en
+`salud.allsky_corte`, que si no daria un aviso falso (4 de 7 noches el 09-12) y dice
+cuantas noches deja sin mirar.
+
+**Que cifras viejas quedan tocadas.** Las que usan la allsky o el consenso en
+`docs/verificacion_2026-10-26.md` y `docs/m16_curva_fotometro.md`. En el periodo del
+primero (28-08 a 25-10) entran 94 horas de consenso, salen 52 y 5 cambian de signo,
+sobre 356. No se han recalculado: `hindcast` ya no corre con el archivo de hoy ("hay
+varias curvas de WeatherNext").
+
+**Sin tocar, por dudoso.** La franja de AstroCamp puede quedarse en "Cloudy" con el
+cielo ya frio: 45 de las 451 lecturas corregidas tienen el cielo por debajo de -18 C, y
+32 de ellas coinciden con 100 estrellas o mas. Se guarda lo que dijo el sensor.
+
+Tests: `test_allsky.py`, `test_scrape_astrocamp.py`, `test_rehacer_sensores.py` y
+`test_m13_allsky_hora_local.py` (reescrito: fijaba la conclusion equivocada).
+
+---
+
 ## 27-10-2026 (3) — M9: los terciles del seeing salen del propio modelo y se recalculan solos
 
 **Medido.** El seeing previsto va de 0,91" a 1,49" en 62 noches (26-08 a 26-10):
@@ -98,6 +168,9 @@ Los tests fijan los cortes de respaldo (`conftest._terciles_fijos`) para no
 depender del fichero de cada PC. Tests: `tests/test_m9_terciles_seeing.py` (8).
 
 ## 27-10-2026 (2) — M13: la allsky va por el reloj de Espana
+
+> **REFUTADO el 23-12-2026** (ver esa entrada): no era el horario de la camara, era
+> nuestra lectura de sus horas. `allsky_hour_valid` ya no existe.
 
 **Causa medida.** La allsky de AstroCamp deja de dar estrellas cada madrugada a
 una hora del RELOJ LOCAL: en 45 noches limpias (02-09 a 25-10) el corte cae entre

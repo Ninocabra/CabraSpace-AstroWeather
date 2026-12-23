@@ -20,7 +20,7 @@
   - víspera: acierto 0,92 (BSS +0,66);
   - «siempre Abierto» acierta 0,69.
 - **«Curva del techo sin decisión registrada» NO es un fallo.** El runner de las 22:00 del 26 corría `1d1b9a5`, anterior al aprendizaje continuo, y reentrenó la curva sin examen. El primer examen real es el 27 a las 22 UTC.
-- **M13, resuelto.** La allsky corta a su hora del reloj local (04:54-06:13 locales en 45 noches). El 25-10 saltó una hora en UTC con el cambio de hora.
+- **M13: la conclusión de este día quedó REFUTADA el 23-12-2026** (CHANGELOG). La allsky no corta a ninguna hora: sus etiquetas son UTC, las leíamos como hora de Madrid, y el «corte» era el amanecer. Lo que sigue es lo que se creyó entonces:
   - La ventana de verdad pasa a hora local, hasta las 05:00 (`nighttruth.allsky_hour_valid`).
   - El aviso de salud solo salta si el corte cae dentro de esa ventana.
 - **M9, aplicado con la opción A, que eligió Nino.** Terciles propios del último año, recalculados cada semana (`seeingterciles.py`, trabajo `seeing_terciles`, fichero `seeing_terciles.json` en el archivo).
@@ -28,7 +28,7 @@
   - El tercil ordena las noches por el chorro; no mide segundos de arco.
 
 ### 3. Hipótesis refutadas (27-10)
-- «La allsky se apaga por rocío o exposición»: no. Corta a una hora fija del reloj local y saltó exactamente una hora en UTC con el cambio de hora.
+- «La allsky se apaga por rocío o exposición»: no. Tampoco «corta a una hora fija del reloj local», que fue la conclusión de este día: refutada el 23-12-2026, era el amanecer con la hora mal leída.
 - «Los cortes 1,35/1,90″ son los terciles del modelo»: el seeing previsto va de 0,91 a 1,49″ (domina la constante A, que da 0,90″ sin jet). Esos cortes piden 43 y 63 m/s de chorro, y el p90 es 33.
 
 ### 4. Pendientes (misma numeración que el 26/27)
@@ -36,7 +36,7 @@
 2. **Mirar en el runner real:**
    - el primer examen de `techo_curva` (27-10, 22 UTC), en `curve_decisions` y en `salud.curva_techo`;
    - el primer `seeing_terciles.json` (pasada desde las 10 UTC) y la etiqueta en la web;
-   - que `salud.allsky_corte` diga «corte habitual … fuera de la ventana» en «ok»;
+   - ~~que `salud.allsky_corte` diga «corte habitual …»~~ (ese texto ya no existe desde el 23-12-2026);
    - que los sensores salgan del «aviso» del 26-10, que solo tuvo lecturas desde las 20:30.
 3. M7, M8 y M16: **HECHOS** por la otra sesión (27-10).
 4. Horas esperadas cortas tras M6 (−1,9 h por noche): revisar con más noches.

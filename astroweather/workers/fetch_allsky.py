@@ -27,11 +27,18 @@ LO QUE PUEDE Y LO QUE NO, medido antes de escribir una linea de analisis:
   instrumentos independientes que deriven distinto separan el instrumento del
   cielo, que es la pregunta abierta.
 
-* **Las marcas de tiempo vienen sin fecha**: `x` es `"HH:MM:SS"` y nada mas. Se
-  reconstruyen hacia atras desde el momento de la descarga, retrocediendo un
-  dia cada vez que el reloj da la vuelta. Por eso el raw no necesita envoltorio:
-  el nombre del fichero del archivo YA lleva `retrieved_at`, y sin el estos
-  datos no significan nada.
+* **Las marcas de tiempo vienen sin fecha y sin huso**: `x` es `"HH:MM:SS"` y nada
+  mas. **Son UTC**, el reloj del servidor, igual que las de `cloud.html`. Medido el
+  23-12-2026 en las 526 descargas archivadas (29-08 a 22-12): la ultima etiqueta va
+  de 0 a 47 s por detras de la recogida leida en UTC, en verano y en invierno. Y el
+  Sol lo confirma: leidas en UTC, las estrellas aparecen y desaparecen con el Sol a
+  -12 grados; leidas en hora de Madrid, como se hacia hasta ese dia, aparecian con el
+  Sol a +11. Aquello adelantaba la serie entera 2 h en verano y 1 h en invierno, y
+  fechaba un dia en el futuro lo recogido tras la medianoche local.
+  La fecha se reconstruye hacia atras desde la descarga, retrocediendo un dia cada
+  vez que el reloj da la vuelta. Por eso el raw no necesita envoltorio: el nombre
+  del fichero del archivo YA lleva `retrieved_at`, y sin el estos datos no
+  significan nada.
 
 * De dia `stars` y `exp` valen cero, que es correcto y no es un fallo: no hay
   estrellas que contar con el Sol arriba.
@@ -48,7 +55,6 @@ import urllib.parse
 import urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from ..archive import store_raw, utcnow, write_canonical
 from ..site import NERPIO, Site
@@ -65,6 +71,11 @@ INSTRUMENT = "indi-allsky-cam1"
 DEFAULT_WINDOW_S = 5 * 3600
 MEASURED_CAP_POINTS = 4612
 CADENCE_S = 15
+# Lo mas vieja que puede ser la ultima etiqueta: todo lo que el endpoint sabe servir.
+MAX_LABEL_AGE = dt.timedelta(seconds=MEASURED_CAP_POINTS * CADENCE_S)
+# Y lo que puede ir por DELANTE de la recogida, que se sella antes de pedir: el
+# desfase entre los dos relojes. En 526 descargas no paso nunca.
+CLOCK_SLACK = dt.timedelta(minutes=5)
 
 # El servidor responde con un certificado que no valida contra la cadena
 # publica. Es el equipo del sitio en una IP conocida y el dato no es secreto:
@@ -126,33 +137,43 @@ def fetch(window_s: int = DEFAULT_WINDOW_S, camera_id: int = 1) -> dict:
         return json.loads(response.read())
 
 
-def _timestamps(labels: list[str], retrieved_at: dt.datetime,
-                site: Site = NERPIO) -> list[dt.datetime]:
-    """Reconstruye la fecha que el proveedor no manda.
+def _last_at(clock: dt.time, limit: dt.datetime) -> dt.datetime:
+    """El ultimo instante UTC en que el reloj marco `clock` sin pasar de `limit`."""
+    moment = dt.datetime.combine(limit.date(), clock, tzinfo=dt.timezone.utc)
+    return moment if moment <= limit else moment - dt.timedelta(days=1)
 
-    Los puntos llegan del mas viejo al mas nuevo y el ultimo es de hace
-    segundos, asi que se ancla ahi y se retrocede: cada vez que la hora sube al
-    ir hacia atras, es que se ha cruzado la medianoche.
+
+def _timestamps(labels: list[str], retrieved_at: dt.datetime) -> list[dt.datetime | None]:
+    """Reconstruye la fecha que el proveedor no manda. Las etiquetas son UTC.
+
+    Los puntos llegan del mas viejo al mas nuevo y el ultimo es de hace segundos: se
+    ancla en el instante de la recogida y se va hacia atras, cada etiqueta en el
+    ultimo momento posible que no pase de la siguiente. Sin huso local no hay
+    medianoche ni cambio de hora que descolocar.
+
+    Si la ultima etiqueta sale mas vieja que todo lo que el endpoint sirve, no es una
+    camara parada: es que el servidor ha dejado de escribir en UTC (una etiqueta una
+    hora por delante parece de hace 23). Se rechaza la descarga entera en voz alta: el
+    raw ya esta guardado y se puede releer; una serie corrida dos horas estuvo cuatro
+    meses en el archivo sin que nada lo dijera.
     """
-    if not labels:
-        return []
-    zona = ZoneInfo(site.timezone)
-    local = retrieved_at.astimezone(zona)
-    dia = local.date()
-    salida: list[dt.datetime] = []
-    anterior: dt.time | None = None
-    for etiqueta in reversed(labels):
+    out: list[dt.datetime | None] = []
+    anchor = retrieved_at.astimezone(dt.timezone.utc)
+    previous: dt.datetime | None = None
+    for label in reversed(labels):
         try:
-            hora = dt.time.fromisoformat(etiqueta)
-        except ValueError:
-            salida.append(None)
+            clock = dt.time.fromisoformat(label)
+        except (TypeError, ValueError):
+            out.append(None)
             continue
-        if anterior is not None and hora > anterior:
-            dia -= dt.timedelta(days=1)
-        anterior = hora
-        salida.append(dt.datetime.combine(dia, hora, tzinfo=zona)
-                      .astimezone(dt.timezone.utc).replace(microsecond=0))
-    return list(reversed(salida))
+        moment = _last_at(clock, (anchor if previous is None else previous) + CLOCK_SLACK)
+        if previous is None and anchor - moment > MAX_LABEL_AGE:
+            raise ValueError(
+                f"allsky: la ultima etiqueta ({label}) no cuadra con la recogida "
+                f"({anchor:%Y-%m-%d %H:%M:%S} UTC): posible cambio de huso del servidor")
+        previous = moment
+        out.append(moment.replace(microsecond=0))
+    return out[::-1]
 
 
 def to_rows(payload: dict, retrieved_at: dt.datetime,
@@ -162,7 +183,7 @@ def to_rows(payload: dict, retrieved_at: dt.datetime,
     sqm = [p for p in series.get("sqm", []) if isinstance(p, dict)]
     if not sqm:
         return []
-    momentos = _timestamps([p.get("x") for p in sqm], retrieved_at, site)
+    momentos = _timestamps([p.get("x") for p in sqm], retrieved_at)
     estrellas = {p.get("x"): p.get("y") for p in series.get("stars", [])
                  if isinstance(p, dict)}
 

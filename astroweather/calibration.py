@@ -305,7 +305,7 @@ def observed_clear_hours(since: str = "2024-02-01", root=None) -> dict[dt.dateti
     if not rows:
         return {}
 
-    predictions = predict([t for t, _ in rows])
+    predictions = predict([t for t, _ in rows], root=root)
     by_hour: dict[dt.datetime, list[float]] = defaultdict(list)
     moon_by_hour: dict[dt.datetime, float] = {}
     for (time, measured), clear_sky in zip(rows, predictions):

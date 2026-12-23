@@ -234,7 +234,7 @@ historial guarda cuando cambia un nivel o una cifra diaria, no cada pasada.
 | `nota` (D0, ultimas 14 noches) | BSS >= 0,10 y acierto >= el de la climatologia | BSS 0-0,10, acierto por debajo, o < 7 noches | Brier peor que la climatologia | lo pedido: rojo = peor que no saber nada. La climatologia es la fraccion de noches abiertas ANTES de la ventana (fuera de muestra; con < 14 noches, la de la ventana, y se dice). Con 14 noches el BSS tiene un IC90 de +-0,3 o mas: un rojo suelto no prueba nada, varios seguidos si |
 | `sensores.*` cadencia | >= 75 % de lo esperado ayer | 25-75 % | < 25 % | esperado = media de septiembre de 2026 con el reloj de 30 min: techo 36/dia, CloudWatcher 34, estacion 36, fotometro 600 (586-722 segun la noche), allsky 4.800 |
 | `sensores.*` frescura | edad <= aviso | > aviso | > rojo | techo, CloudWatcher y estacion: aviso 2 h (hueco maximo de septiembre, 2,0 h), rojo 6 h; fotometro 16 / 24 h (no mide de dia: hueco de 13,9 h); allsky 6 / 12 h (tandas de 5 h cada 4 h) |
-| `allsky_corte` | < 3 de 7 noches | >= 3 de 7 | nunca | noches con cielo antes (mediana >= 100 estrellas) y < 5 % de eso desde una hora hasta el alba. Septiembre 13-19: 5 de 7 a las 03 UTC; octubre 19-25: 2 de 7 |
+| `allsky_corte` | < 3 de 7 noches | >= 3 de 7 | nunca | noches con cielo antes (mediana >= 100 estrellas) y < 5 % de eso desde una hora hasta el final de la noche astronomica. Con las horas bien (23-12-2026) el maximo del 05-09 al 23-12 es 2 de 7; los «5 de 7 a las 03 UTC» de septiembre eran el amanecer mal fechado (M13) |
 | `curva_techo` | decision de hace <= 2 dias | 2-7 dias o ninguna | > 7 dias | el examen es diario |
 | `fuentes` | dato nuevo hace <= 3 periodos | > 3 periodos, o ni un dato en dos meses | > 6 periodos, solo en lo que alimenta la noche publicada (EPS, WeatherNext, modelos, prediccion, publicar) | el periodo es el de `scheduler.JOBS`, con un suelo de 2 h. Repasado dia a dia del 10-09 al 22-12-2026: solo salta en cortes de verdad |
 | `credenciales` | faltan > 14 dias | <= 14 dias; o caducada segun la fecha del codigo pero con datos de despues (falta cambiar la fecha) | caducada | `scheduler.CREDENTIAL_DEADLINES` |
@@ -324,7 +324,7 @@ ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
                    "claves": {"AEMET_API_KEY": {"nivel": "rojo", "caduca": "2026-12-05",
                                                 "motivo": "caduco el 05-12-2026: hay que renovarla"}}},
   "allsky_corte": {"nivel": "ok", "noches_miradas": 7, "noches_con_corte": 2,
-                   "noches_con_corte_temprano": 0, "hora_corte_local": 5, "motivo": "..."},
+                   "noches_con_corte_temprano": 2, "hora_corte_local": 5, "motivo": "..."},
   "curva_techo": {"nivel": "ok", "motivo": "...", "fecha_utc": "2026-10-26T22:11:09+00:00",
                   "decision": "sustituye", "razon": "...", "k_noches": 14, "margen": 0.02,
                   "noches_examinadas": 14, "brier_vigente": 0.147, "brier_aspirante": 0.092,
@@ -356,7 +356,9 @@ instantes ISO 8601 en UTC, noches por la fecha en que empiezan. Todas las
 claves de nivel valen `ok`, `aviso` o `rojo`. Las cifras de `formulas` son inventadas, para
 ensenar el formato: `dif_brier` es capas menos vigente (negativo, gana capas), el intervalo
 sale a partir de 10 noches y su `nivel` (la sombra lleva mas de 13 h parada) no cuenta en el
-`nivel` de la salud. `ultimas_noches` trae las 14
+`nivel` de la salud. En `allsky_corte`, desde el
+23-12-2026 `noches_con_corte` y `noches_con_corte_temprano` valen lo mismo: ya no
+hay corte «habitual» que perdonar. `ultimas_noches` trae las 14
 noches anteriores a hoy que tengan fila, en orden. Un cambio de formato sube
 `salud.version` (2, el 23-12-2026: `fuentes` y `credenciales`; lo demas, igual).
 Los motivos no llevan edades, solo fechas: cambian cuando cambia algo, no en cada
