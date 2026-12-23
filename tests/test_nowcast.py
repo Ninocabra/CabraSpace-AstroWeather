@@ -23,8 +23,8 @@ UTC = dt.timezone.utc
 NIGHT = dt.date(2026, 12, 5)
 
 
-def _t(day, hour, minute=0):
-    return dt.datetime(2026, 12, day, hour, minute, tzinfo=UTC)
+def _t(day, hour, minute=0, second=0):
+    return dt.datetime(2026, 12, day, hour, minute, second, tzinfo=UTC)
 
 
 def _frame(night=NIGHT):
@@ -57,6 +57,14 @@ def _panel(read, opened, total=18, safety="auto", **extra):
     return {"leido_utc": read.isoformat(), "medido_utc": read.isoformat(), "fresco": True,
             "cielo_fresco": True, "techos_abiertos": opened, "techos_total": total,
             "estado_seguridad": safety, **extra}
+
+
+def _rescued(read, opened, *, live, safety="auto", **extra):
+    """El panel de `_sensores` cuando la pagina de `live` vino sin techos y el
+    estado sale de la fila del archivo de `read`."""
+    return {**_panel(live, opened, safety=safety), "techos_abiertos": None, "techos_total": None,
+            "techos_estado_archivo": opened > 0, "techos_abiertos_archivo": opened,
+            "techos_total_archivo": 18, "del_archivo": {"techos": read.isoformat()}, **extra}
 
 
 @pytest.fixture
@@ -162,8 +170,20 @@ def test_abierto_al_ocaso_si_cuenta(block):
     (_panel(_t(5, 22), 17, safety=None), "sin_seguridad"),
     (_panel(_t(5, 22), 0, safety=None), "sin_seguridad"),
     (_panel(_t(5, 22), 0, safety="Desconocido"), "sin_seguridad"),
-    ({"techos_estado_archivo": True, "del_archivo": {"techos": _t(5, 21, 31).isoformat()}},
-     "sin_seguridad"),
+    (_rescued(_t(5, 21, 58), 18, live=_t(5, 22), safety=None), "sin_seguridad"),
+    # El techo del archivo se juzga como uno en vivo: 1 de 18 no es "abierto"...
+    (_rescued(_t(5, 21, 58), 1, live=_t(5, 22)), "lectura_contradictoria"),
+    # ...y si no consta cuantos habia, "alguno abierto" no dice cual de los dos es.
+    (_rescued(_t(5, 21, 58), 18, live=_t(5, 22), techos_abiertos_archivo=None), "sin_lectura"),
+    (_rescued(_t(5, 21, 58), 18, live=_t(5, 22), techos_total_archivo=0), "sin_lectura"),
+    # El "Safe" es de AHORA y el techo de hace media hora: no son la misma lectura.
+    (_rescued(_t(5, 21, 30), 18, live=_t(5, 22)), "sin_seguridad"),
+    (_rescued(_t(5, 21, 30), 0, live=_t(5, 22)), "sin_seguridad"),
+    (_rescued(_t(5, 21, 54, 59), 18, live=_t(5, 22)), "sin_seguridad"),
+    # El "Safe" de una pagina congelada es de cuando se congelo.
+    (_rescued(_t(5, 21, 58), 18, live=_t(5, 22), medido_utc=_t(5, 19).isoformat(),
+              fresco=False, cielo_fresco=False), "sin_seguridad"),
+    (_rescued(_t(5, 21, 58), 18, live=_t(5, 22), leido_utc=None), "sin_seguridad"),
     # Pagina congelada: se bajo ahora, pero la estacion lleva tres horas parada.
     (_panel(_t(5, 22), 0, medido_utc=_t(5, 19).isoformat(), fresco=False,
             cielo_fresco=False), "lectura_vieja"),
@@ -191,11 +211,21 @@ def test_89_minutos_todavia_vale_y_pesa_menos_que_una_fresca(block):
         assert b["p_corregida"] < a["p_corregida"] < a["p_publicada"]
 
 
-def test_el_techo_del_archivo_reciente_si_vale(block):
-    b = block(_t(5, 22), {"techos_estado_archivo": True, "estado_seguridad": "Safe",
-                          "del_archivo": {"techos": _t(5, 21, 31).isoformat()}})
-    assert b["corregida"] is True and b["observacion"]["techo"] == "abierto"
-    assert b["observacion"]["techos_abiertos"] is None
+@pytest.mark.parametrize("opened, state", [(18, "abierto"), (17, "abierto"), (0, "cerrado")])
+def test_el_techo_del_archivo_de_la_misma_pasada_si_vale(block, opened, state):
+    """El archivo y la web bajan la pagina por separado, con segundos entre las dos."""
+    b = block(_t(5, 22), _rescued(_t(5, 21, 55), opened, live=_t(5, 22)))
+    assert b["corregida"] is True and b["observacion"]["techo"] == state
+    assert (b["observacion"]["techos_abiertos"], b["observacion"]["techos_total"]) == (opened, 18)
+    # La edad es la del techo, no la de la pagina.
+    assert b["observacion"]["antiguedad_min"] == 5.0
+
+
+def test_todos_cerrados_se_sabe_sin_la_cuenta(block):
+    """`roof_open` = False quiere decir ninguno, y eso no necesita el recuento."""
+    b = block(_t(5, 22), _rescued(_t(5, 21, 58), 0, live=_t(5, 22), techos_abiertos_archivo=None,
+                                  techos_total_archivo=None))
+    assert b["corregida"] is True and b["observacion"]["techo"] == "cerrado"
 
 
 def test_con_la_estacion_parada_y_los_detectores_vivos_la_pagina_vale(block):

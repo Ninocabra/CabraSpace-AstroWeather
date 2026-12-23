@@ -25,6 +25,7 @@ import datetime as dt
 import itertools
 import json
 import logging
+import re
 import statistics
 from pathlib import Path
 
@@ -938,6 +939,10 @@ DESDE_ARCHIVO = {
 }
 
 
+# El recuento de techos, pero SOLO el de la fila que trae `roof_open`: la columna
+# `quality_flags` la llevan tambien los demas instrumentos.
+CUENTA_TECHOS = "CASE WHEN roof_open IS NOT NULL THEN quality_flags END"
+
 # Cuanto hacia atras se rescata una lectura cuando la fuente no responde.
 #
 # ERAN SEIS HORAS Y SE QUEDABAN CORTAS EN EL CASO QUE IMPORTA. El 31-08-2026 la
@@ -973,6 +978,16 @@ def _ultimo_del_archivo(columnas: list[str], root=None) -> dict:
         return salida
     except Exception:
         return {}
+
+
+def _cuenta_de_techos(flags) -> tuple[int, int] | None:
+    """(abiertos, total) de los `quality_flags` de una fila de techos
+    ("open=17/18;..."), o None si no lo dicen o no puede ser."""
+    encontrado = re.match(r"open=(\d+)/(\d+)(?:;|$)", str(flags or ""))
+    if not encontrado:
+        return None
+    abiertos, total = int(encontrado[1]), int(encontrado[2])
+    return (abiertos, total) if 0 < total and abiertos <= total else None
 
 
 def _sensores(site: Site, root=None) -> dict | None:
@@ -1081,20 +1096,28 @@ def _sensores(site: Site, root=None) -> dict | None:
     # temperatura NaN este decia "bajo" mientras `margen_rocio` iba a null, y un
     # margen rederivado del archivo se quedaba en "desconocido".
     panel["riesgo_rocio"] = site_now.dew_risk_of(panel["margen_rocio"])
-    # LOS TECHOS TAMBIEN, pero lo que se rescata es el ESTADO y no la cuenta.
-    # El archivo guarda `roof_open` como un booleano -- abierto o cerrado -- y no
-    # los 18 de 18, asi que no se puede reconstruir "0/18" de ayer sin
-    # inventarselo. Se publica lo que hay: abierto o cerrado, y cuando.
+    # LOS TECHOS TAMBIEN, pero en OTRAS claves: `techos_abiertos` y `techos_total`
+    # son lo que dice la pagina ahora, y se quedan a None. Lo rescatado es el
+    # estado (`techos_estado_archivo`, si habia ALGUNO abierto) y cuando.
+    #
+    # Y, desde el 23-12-2026, cuantos: `roof_open` es True igual con 1 de 18 que con
+    # 18 de 18, y con 1 de 18 el observatorio no esta abierto. La cuenta va en los
+    # `quality_flags` de esa misma fila; si no la trae, o es de otra hora, no se pone.
     #
     # Y es la casilla que mas pesa de la pagina, asi que la etiqueta de la web
     # importa mas aqui que en ningun otro sitio: un "abierto" de hace ocho horas
     # sin decir que es de hace ocho horas se lee como "el observatorio esta
     # funcionando esta noche".
     if panel["techos_total"] is None:
-        historico = _ultimo_del_archivo(["roof_open"], root).get("roof_open")
+        filas = _ultimo_del_archivo(["roof_open", CUENTA_TECHOS], root)
+        historico, flags = filas.get("roof_open"), filas.get(CUENTA_TECHOS)
         if historico is not None:
             panel["techos_estado_archivo"] = bool(historico[0])
             completados["techos"] = historico[1].isoformat(timespec="seconds")
+            cuenta = (_cuenta_de_techos(flags[0])
+                      if flags is not None and flags[1] == historico[1] else None)
+            if cuenta:
+                panel["techos_abiertos_archivo"], panel["techos_total_archivo"] = cuenta
 
     # Que se completo y de cuando: sin esto el panel diria "18 grados" sin decir
     # que ese 18 es de hace veinte minutos.

@@ -33,8 +33,9 @@ CUANDO NO SE TOCA NADA (se devuelve la publicada tal cual, y se dice el motivo):
   algunos techos abiertos. Pasada la primera hora tras el ocaso, un techo cerrado
   estaba abierto una hora despues el 51 % de las veces con "Safe" y el 8 % con
   "Unsafe". (Todo esto: `tools/noche_en_curso.py --aperturas`.)
-* `sin_seguridad`: hay techo pero no vino el "Safe/Unsafe". Sin el no se puede
-  saber si la lectura se contradice, y suponer que no seria un valor de repuesto.
+* `sin_seguridad`: hay techo pero no vino el "Safe/Unsafe", o es de otro momento.
+  Sin el no se puede saber si la lectura se contradice, y suponer que no seria un
+  valor de repuesto.
 * `sin_prevision` / `prevision_incompleta`: nadie ha publicado esta noche, o a lo
   publicado le falta alguna hora de las que quedan (o el dato de su puerta). El
   bloque sale igual, para decirlo, con los totales a `null`: sumar las horas que
@@ -92,6 +93,11 @@ CLOSED_COUNTS_AFTER = dt.timedelta(minutes=30)
 MAX_AGE = dt.timedelta(minutes=90)
 # Una lectura "del futuro" es un reloj mal puesto; hasta aqui se tolera.
 CLOCK_SLACK = dt.timedelta(minutes=5)
+# El techo rescatado del archivo y el "Safe/Unsafe" de la pagina son de dos descargas.
+# De los 64 paneles publicados hasta el 23-12-2026 en que la pagina contesto sin
+# techos, 47 estan a 5 min o menos de la fila del archivo (la misma pasada) y 17
+# entre 7 y 90 min (otra anterior): esos no se pueden cruzar.
+SAME_READING = dt.timedelta(minutes=5)
 # Para el logit: una p publicada de 0,000 o 1,000 es un redondeo, no certeza.
 P_FLOOR = 0.005
 # Los pasos que tienen los modelos. Cualquier otro (2 h) es una prevision con huecos.
@@ -184,27 +190,38 @@ def _when(text) -> dt.datetime | None:
 def observation_from_panel(panel: dict | None) -> Observation:
     """La lectura, del bloque `sensores` que ya lleva `ahora.json`: no se vuelve a
     raspar nada. Si la pagina vino sin techos, el panel trae el ultimo estado del
-    archivo CON SU HORA, y con esa hora se juzga."""
+    archivo CON SU HORA, y se juzga con esa hora y con la misma regla que uno vivo:
+    la cuenta decide si es "abierto" o "parcial", y el "Safe/Unsafe" solo vale si es
+    de la misma lectura (`SAME_READING`)."""
     panel = panel or {}
     safety = panel.get("estado_seguridad")
     safe = {"Safe": True, "Unsafe": False}.get(safety)
-    total, opened = finito(panel.get("techos_total")), finito(panel.get("techos_abiertos"))
-    if total and opened is not None:
-        read = _when(panel.get("leido_utc"))
-        # Una pagina CONGELADA se descarga perfectamente: si la estacion y los
-        # detectores de nubes estan parados, lo que diga del techo tampoco es de
-        # ahora. Se fecha por la estacion, que es lo ultimo que se movio; si
-        # tampoco vino, nada dice de cuando es, y una lectura sin hora no cuenta.
-        # (0 de 1.937 paneles nocturnos hasta el 23-12-2026: es un seguro.)
-        if not panel.get("fresco") and not panel.get("cielo_fresco"):
-            read = _when(panel.get("medido_utc"))
-        return Observation(read, roof_state(int(opened), int(total)), int(opened),
-                           int(total), safe)
+    # Una pagina CONGELADA se descarga perfectamente: si la estacion y los
+    # detectores de nubes estan parados, lo que diga del techo y de la seguridad
+    # tampoco es de ahora. Se fecha por la estacion, que es lo ultimo que se movio;
+    # si tampoco vino, nada dice de cuando es, y una lectura sin hora no cuenta.
+    # (0 de 1.937 paneles nocturnos hasta el 23-12-2026: es un seguro.)
+    page = _when(panel.get("leido_utc")
+                 if panel.get("fresco") or panel.get("cielo_fresco") else panel.get("medido_utc"))
+    count = _roof_count(panel, "techos_abiertos", "techos_total")
+    if count:
+        return Observation(page, roof_state(*count), *count, safe)
     if panel.get("techos_estado_archivo") is not None:
         read = _when((panel.get("del_archivo") or {}).get("techos"))
-        return Observation(read, "abierto" if panel["techos_estado_archivo"] else "cerrado",
-                           None, None, safe)
+        if read is None or page is None or abs(page - read) > SAME_READING:
+            safe = None
+        count = _roof_count(panel, "techos_abiertos_archivo", "techos_total_archivo")
+        if count:
+            return Observation(read, roof_state(*count), *count, safe)
+        if not panel["techos_estado_archivo"]:      # ninguno abierto: sobra la cuenta
+            return Observation(read, "cerrado", None, None, safe)
+        # "Alguno abierto", sin saber cuantos, puede ser 18 de 18 o 1 de 18.
     return Observation(None, None, None, None, safe)
+
+
+def _roof_count(panel: dict, opened_key: str, total_key: str) -> tuple[int, int] | None:
+    opened, total = finito(panel.get(opened_key)), finito(panel.get(total_key))
+    return (int(opened), int(total)) if total and opened is not None else None
 
 
 def evidence(obs: Observation, now: dt.datetime,
@@ -452,9 +469,9 @@ def texts(left: list[dict], is_open: bool | None, reason: str | None, obs: Obser
                              f"Roof closed at {at}, but that says little yet: they usually "
                              "open around sunset"),
             "sin_seguridad": (f"Techo {obs.state} a las {at}, pero falta el dato de seguridad del "
-                              "observatorio",
+                              "observatorio a esa hora",
                               f"Roof {'open' if obs.state == 'abierto' else 'closed'} at {at}, but "
-                              "the observatory's safety status is missing"),
+                              "the observatory's safety status at that time is missing"),
             "lectura_contradictoria": (
                 (f"Techo cerrado a las {at} con el observatorio ya en seguro: puede estar a "
                  "punto de abrir",
