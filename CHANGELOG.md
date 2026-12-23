@@ -97,6 +97,10 @@ recogidas con crudo: la ultima etiqueta cae 0-47 s antes de la recogida en UTC, 
 Si el servidor cambiase de huso, `fetch_allsky._timestamps` lo rechaza en vez de
 fechar mal (el crudo ya esta guardado).
 
+Una falsa alarma sale de aqui: del 19 al 22-12 el CloudWatcher daba 0 lecturas al dia
+y `salud` lo ponia en rojo. No estaba caido: 152 lecturas, todas nubladas, con los
+techos cerrados. Con el archivo corregido sale `ok`.
+
 **M13 queda refutado.** La camara no "para a su hora del reloj local": el corte era el
 amanecer, leido antes de su hora, y el salto del 25-10 era nuestro cambio de hora. Con
 las horas bien, las 159 horas de noche cerrada que se tiraban valen lo mismo que las

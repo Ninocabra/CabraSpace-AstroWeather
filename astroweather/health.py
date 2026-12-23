@@ -371,7 +371,8 @@ def sensor_block(root: Path, now: dt.datetime, scan: dict[str, list] | None = No
                            f"esperadas ({fraction:.0%})")
         if fresh != "ok":
             # La HORA de la lectura y no su edad: el motivo se publica, y una edad
-            # cambia en cada pasada. Con el CloudWatcher caido desde el 18-12-2026,
+            # cambia en cada pasada. Con el CloudWatcher sin veredictos del 18 al
+            # 22-12-2026 (estaba nublado y los perdiamos nosotros, no caido),
             # `marcador.json` hacia ~37 commits al dia por ese numero.
             reasons.append("sin lecturas" if age is None else
                            f"ultima lectura el {last:%d-%m %H:%M} UTC "

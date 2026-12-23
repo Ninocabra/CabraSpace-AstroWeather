@@ -1,5 +1,50 @@
 # HANDOFF — CabraSpace AstroWeather
 
+## NUEVE MEJORAS — 23-12-2026 (PC_CABRA, Opus 5.6 coordinando; agentes opus-xhigh por petición de Nino)
+
+### 1. Estado git
+- Todo en la rama local `integracion/nueve-mejoras`, salida de `0b9997a`. **Sin subir: falta el sí de Nino.** Subir a `main` es desplegar, y el repo es público: subir la rama ya la publica.
+- La web de la mejora 5 va aparte, en la rama `astroweather-mas-noches` del repo de la web. También sin subir.
+- El archivo y los datos reales no se han tocado.
+
+### 2. Qué hace cada una
+| | Mejora | Estado |
+|---|---|---|
+| 1 | Lectura del CloudWatcher y de la allsky, e histórico corregible desde el crudo | Hecha; el archivo real, sin corregir |
+| 2, 3, 6 | Fórmula de capas, viento suave y la misma vara para las dos noches | Hecha, en la sombra (`rooflayers.PUBLISHED_FORMULA = vigente`) |
+| 4 | La noche en curso, corregida con el techo de ahora (`ahora.json`) | Hecha; vista con datos reales el 23-12 |
+| 5 | Más noches | Hecha; hoy no enseña ninguna: ningún plazo pasa la prueba |
+| 7 | El examen compara fórmulas y recomienda | Hecha; 45 noches como mínimo, 72 de mediana |
+| 8 | Satélite como segundo juez | Estudio: no mejora la fórmula de hoy (`docs/satelite_2026-12.md`) |
+| 9 | Fuentes calladas, claves que caducan y clones a medias | Hecha; falta la clave nueva de AEMET |
+
+### 3. Comprobado el 23-12
+- Batería: **2.043 pasan, 4 saltadas**, sobre `9f138e7`. Después solo cambian un comentario y estos textos.
+- Una pasada entera del colector sobre copias, con el archivo sin corregir y corregido: 0 trabajos fallidos. Publicar no tarda más que con `main` en el mismo PC (396-475 s contra 549 s; en el runner son 127 s).
+- La corrección del histórico, repetida sobre tres versiones del archivo y también con el suelo del cielo del día siguiente: mismo resultado.
+- **No comprobado:** nada en Linux (el cerrojo con `fcntl` de `gitclone.py`), ni una pasada real en Actions.
+
+### 4. Lo que se creía y no era
+- «El CloudWatcher lleva caído desde el 18-12»: no. Estaba nublado y con los techos cerrados; el fallo de la mejora 1 tiraba los «nublado». Con el archivo corregido sale al día.
+- «La allsky se apaga de madrugada» (M13): no. Se leían sus horas UTC como hora de Madrid.
+- «30 noches bastan para comparar fórmulas»: no. 45 como mínimo.
+
+### 5. Orden para desplegar
+1. Subir la rama y pasar la batería en Linux (hoy ningún workflow corre con `push`).
+2. Juntarla en `main` y mirar la primera pasada: `noche_en_curso` en `ahora.json`, 10 filas en `formula_shadow`, 0 trabajos en FALLO.
+3. Corregir el archivo: `tools/rehacer_sensores.py --archivo <archivo> --aplicar`; subir solo si `tools/comprobar_sensores.py` sale con 0. Pasarlo ANTES del push, y repetir todo al día siguiente.
+4. La web, después del motor.
+
+### 6. Pendientes
+1. Clave de AEMET (la pone Nino) y su fecha en `scheduler.CREDENTIAL_DEADLINES`.
+2. Nadie recibe los avisos de `salud`: decidir si van a la web o por correo.
+3. `skybackground.fit_epoch_floor` acumula la misma corrección cada día (sube 0,02-0,04 mag diarias y cae 0,78 al pasar de 22,5). No entra en la probabilidad de abrir; sí en la puntuación de los objetos.
+4. `gates.py` publica `seguro_para_abrir: true` cuando no hay datos (0 de 422 casos).
+5. `comprobar_sensores.py` no mira las columnas que la corrección no toca en los ficheros NUEVOS del CloudWatcher. En la copia del 23-12, las 451 filas nuevas son idénticas a su original salvo el veredicto.
+6. `pipeline_version` se ordena como texto en `queries.py`: fallará al llegar a la 0.10.0.
+
+---
+
 ## CIERRE 27-10-2026 (PC_CABRA, Opus 5.5 solo; en paralelo, otra sesión hizo M7/M8/M16)
 
 ### 1. Estado git
