@@ -15,8 +15,10 @@ import importlib.util
 import json
 import math
 import shutil
+import subprocess
 from pathlib import Path
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -75,11 +77,11 @@ def _page(when, sky, log, reading):
             f"<table><tr><th>Date time<th>AstroCamp Safety log</tr>{line}</table>")
 
 
-def _legacy_watcher(root, when, reading, flag, temp=-2.5):
+def _legacy_watcher(root, when, reading, flag, temp=-2.5, version="0.2.0"):
     return write_canonical([
         {"site_id": "nerpio", "t_utc": reading, "t_sky_ir": temp, "sky_index": 3.1, "t2m": 10.0,
          "clear_flag": flag, "instrument_type": "CloudWatcher", "instrument_id": "cloudwatcher4",
-         "source": "astrocamp_cloudwatcher", "retrieved_at": when, "pipeline_version": "0.2.0"},
+         "source": "astrocamp_cloudwatcher", "retrieved_at": when, "pipeline_version": version},
         {"site_id": "nerpio", "t_utc": when, "roof_open": False, "quality_flags": "open=0/4",
          "instrument_type": "RoofStatus", "instrument_id": "astrocamp_roofs",
          "source": "astrocamp_roofs", "retrieved_at": when, "pipeline_version": "0.2.0"}],
@@ -121,6 +123,31 @@ FLOOR = 22.4
 
 def _floor(root, value):
     (Path(root) / "sky_floor.json").write_text(json.dumps({"suelo": value}), encoding="utf-8")
+
+
+def _commit(root):
+    """El archivo como repo: su commit es lo que "habia" para el comprobador."""
+    def git(*args):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+                       check=True, capture_output=True)
+    if not (root / ".git").exists():
+        git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "--allow-empty", "-m", "archivo")
+
+
+@pytest.fixture
+def repo(archive):
+    _commit(archive)
+    return archive
+
+
+def _check(root, capsys, *args):
+    """(codigo de salida, lo que imprime) del comprobador."""
+    capsys.readouterr()
+    code = CHECK.main(["--archivo", str(root), *args])
+    return code, capsys.readouterr().out
 
 
 def _tree(root):
@@ -178,7 +205,8 @@ def test_dry_run_counts_and_writes_nothing(archive):
     assert out["por_escribir"] == len(SKY) + 2
 
 
-def test_the_independent_checker_goes_from_red_to_green(archive, capsys):
+def test_the_independent_checker_goes_from_red_to_green(repo, capsys):
+    archive = repo
     assert CHECK.main(["--archivo", str(archive)]) == 1
     text = capsys.readouterr().out
     for defect in ("NUBLADO PERDIDO", "NUBLADO INVERTIDO", "POSTERIOR A SU RECOGIDA",
@@ -367,8 +395,9 @@ def test_one_impossible_capture_does_not_stop_the_rest(archive):
 
 # --- el comprobador ------------------------------------------------------------------------------
 
-def test_the_checker_sees_a_shifted_capture_that_has_no_raw(archive, capsys):
+def test_the_checker_sees_a_shifted_capture_that_has_no_raw(repo, capsys):
     """H2: sin crudo y corrida una hora HACIA ATRAS no es futura ni se puede comparar."""
+    archive = repo
     R.run(archive, apply=True)
     assert CHECK.main(["--archivo", str(archive)]) == 0
     when = dt.datetime(2026, 12, 7, 12, 1, 7, tzinfo=UTC)
@@ -378,8 +407,9 @@ def test_the_checker_sees_a_shifted_capture_that_has_no_raw(archive, capsys):
     assert "RECOGIDA SIN CRUDO Y A DESTIEMPO = 1" in capsys.readouterr().out
 
 
-def test_the_checker_ignores_the_strip_of_a_frozen_watcher(archive):
+def test_the_checker_ignores_the_strip_of_a_frozen_watcher(repo):
     """H3: el aparato se para y la franja cambia horas despues: ya no habla de esa lectura."""
+    archive = repo
     R.run(archive, apply=True)
     reading = WATCHER_DAY - dt.timedelta(seconds=40)                     # guardada nublada
     loose = archive.parent / "suelto6"
@@ -392,8 +422,9 @@ def test_the_checker_ignores_the_strip_of_a_frozen_watcher(archive):
     assert CHECK.main(["--archivo", str(archive)]) == 0
 
 
-def test_the_checker_asks_nothing_of_a_reading_saved_already_stale(archive):
+def test_the_checker_asks_nothing_of_a_reading_saved_already_stale(repo):
     """H3: el motor guarda nulo lo que ya estaba caducado al recogerlo, y hace bien."""
+    archive = repo
     R.run(archive, apply=True)
     when = WATCHER_DAY + dt.timedelta(hours=3)
     reading = when - dt.timedelta(minutes=40)
@@ -407,18 +438,204 @@ def test_the_checker_asks_nothing_of_a_reading_saved_already_stale(archive):
     assert CHECK.main(["--archivo", str(archive)]) == 0
 
 
-def test_the_checker_still_judges_by_the_last_fresh_scrape(archive):
-    R.run(archive, apply=True)
+@pytest.mark.parametrize("version, sky, flag, code", [
+    # Otra recogida posterior con la misma version: es la fila vigente y manda SU pagina.
+    (PIPELINE_VERSION, "Clear", True, 0), (PIPELINE_VERSION, "Cloudy", True, 1),
+    # Posterior pero de la version vieja: los lectores siguen viendo la corregida, que dice
+    # nublado como la pagina de la que salio. Aqui se la comparaba con esta otra.
+    ("0.2.0", "Clear", True, 0)])
+def test_the_checker_compares_the_row_in_force_with_its_own_scrape(repo, version, sky, flag, code):
+    R.run(repo, apply=True)
     reading = WATCHER_DAY - dt.timedelta(seconds=40)
     when = WATCHER_DAY + dt.timedelta(minutes=5)
-    loose = archive.parent / "suelto7"
-    store_raw(_page(when, "Clear", None, reading), source="astrocamp_cloudhtml", site_id="nerpio",
+    loose = repo.parent / "suelto7"
+    store_raw(_page(when, sky, None, reading), source="astrocamp_cloudhtml", site_id="nerpio",
               retrieved_at=when, suffix="html", root=loose)
-    _legacy_watcher(archive, when, reading, True)       # guardada, pero gana la "corregida"
+    _legacy_watcher(repo, when, reading, flag, version=version)
     place = Path("raw") / "site=nerpio" / "source=astrocamp_cloudhtml"
     for path in (loose / place).rglob("*.gz"):
-        _bundle(archive / place / "year=2026" / "month=12" / "20261206.tar.xz", path)
-    assert CHECK.main(["--archivo", str(archive)]) == 1
+        _bundle(repo / place / "year=2026" / "month=12" / "20261206.tar.xz", path)
+    assert CHECK.main(["--archivo", str(repo)]) == code
+
+
+# Perder filas. El comprobador es la puerta antes de subir el archivo corregido.
+
+def _of(root, kind, when):
+    """El fichero en que se guardo una recogida (no el que anade la correccion)."""
+    for path in (root / "measurements").rglob("*.parquet"):
+        row = pq.ParquetFile(path).read().slice(0, 1).to_pylist()
+        if (R.TAG not in path.name and row and row[0]["instrument_type"] == kind
+                and row[0]["retrieved_at"] == when):
+            return path
+    raise AssertionError(f"no hay fichero de {kind} de {when}")
+
+
+def _delete(path):
+    path.unlink()
+
+
+def _empty(path):
+    pq.write_table(pq.ParquetFile(path).read().slice(0, 0), path)
+
+
+def _halve(path):
+    table = pq.ParquetFile(path).read()
+    pq.write_table(table.slice(0, table.num_rows // 2), path)
+
+
+@pytest.mark.parametrize("raw", ["con crudo", "sin crudo"])
+@pytest.mark.parametrize("damage", [_delete, _empty, _halve])
+@pytest.mark.parametrize("kind, when", [("ALLSKY", SKY[3]), ("CloudWatcher", WATCHER_DAY)])
+def test_losing_rows_is_red_with_and_without_raw(archive, capsys, kind, when, damage, raw):
+    if raw == "sin crudo":
+        for source in ("astrocamp_allsky", "astrocamp_cloudhtml"):
+            _without_raw(archive, source, "20261205")
+    _commit(archive)
+    R.run(archive, apply=True)
+    code, text = _check(archive, capsys)
+    assert code == 0, text
+    # La otra mitad del fichero del CloudWatcher es del techo, que tampoco se puede perder.
+    damage(_of(archive, kind, when))
+    code, text = _check(archive, capsys)
+    assert code == 1 and "FILAS PERDIDAS" in text.splitlines()[-1]
+
+
+def test_each_sensor_answers_for_its_own_rows(repo, capsys):
+    """Un fichero del CloudWatcher trae ademas la fila del techo."""
+    path = _of(repo, "CloudWatcher", WATCHER_DAY)
+    R.run(repo, apply=True)
+    table = pq.ParquetFile(path).read()
+    pq.write_table(table.take([1, 0]), path)               # otro fichero, las mismas filas
+    code, text = _check(repo, capsys)
+    assert code == 0, text
+    pq.write_table(table.slice(1), path)
+    code, text = _check(repo, capsys)
+    assert code == 1 and text.splitlines()[-1].endswith("MAL: cloudwatcher: FILAS PERDIDAS = 1")
+    pq.write_table(table.slice(0, 1), path)
+    code, text = _check(repo, capsys)
+    assert code == 1
+    assert text.splitlines()[-1].endswith("MAL: partida: FILAS PERDIDAS DE OTROS SENSORES = 1")
+
+
+def test_losing_every_row_of_the_allsky_is_red(repo, capsys):
+    R.run(repo, apply=True)
+    for path in list((repo / "measurements").rglob("*.parquet")):
+        if "ALLSKY" in pq.ParquetFile(path).read()["instrument_type"].to_pylist():
+            path.unlink()
+    code, text = _check(repo, capsys)
+    assert code == 1
+    assert "allsky: FILAS PERDIDAS = 1500" in text
+    assert "allsky: CAPTURA QUE ESTABA Y YA NO ESTA = 5" in text
+
+
+def test_a_file_cut_short_is_red_and_says_so(repo, capsys):
+    R.run(repo, apply=True)
+    path = _of(repo, "ALLSKY", SKY[3])
+    for left in (b"", path.read_bytes()[:500]):
+        path.write_bytes(left)
+        code, text = _check(repo, capsys)
+        assert code == 1 and "no se pueden leer" in text and path.name in text.splitlines()[-1]
+
+
+def test_a_repeated_row_that_loses_its_copy_is_red(repo, capsys):
+    """Dos recogidas guardan las mismas lecturas: perder una se nota aunque quede la otra."""
+    R.run(repo, apply=True)
+    path = _of(repo, "ALLSKY", SKY[3])
+    table = pq.ParquetFile(path).read()
+    pq.write_table(pa.concat_tables([table, table.slice(0, 1)]), path)
+    _commit(repo)
+    pq.write_table(table, path)
+    code, text = _check(repo, capsys)
+    assert code == 1 and "allsky: FILAS PERDIDAS = 1" in text
+
+
+def test_a_value_changed_in_a_capture_without_raw_is_red(archive, capsys):
+    _without_raw(archive, "astrocamp_allsky", "20261205")
+    _commit(archive)
+    R.run(archive, apply=True)
+    path = _of(archive, "ALLSKY", SKY[3])
+    table = pq.ParquetFile(path).read()
+    i = table.column_names.index("star_count")
+    stars = pa.array([7777] + table["star_count"].to_pylist()[1:], table.schema.field(i).type)
+    pq.write_table(table.set_column(i, table.schema.field(i), stars), path)
+    code, text = _check(archive, capsys)
+    assert code == 1 and "allsky: FILAS PERDIDAS = 1" in text
+
+
+def test_what_was_already_missing_is_counted_and_is_not_red(archive, capsys):
+    """Una captura y una lectura con crudo cuyas filas faltaban desde el primer dia."""
+    _of(archive, "ALLSKY", SKY[0]).unlink()
+    _of(archive, "CloudWatcher", WATCHER_DAY).unlink()
+    _commit(archive)
+    R.run(archive, apply=True)
+    code, text = _check(archive, capsys)
+    assert code == 0, text
+    assert "cloudwatcher: lecturas frescas del crudo que ya faltaban = 1" in text
+    assert "allsky: capturas con lecturas que ya faltaban = 1" in text
+    # Y una perdida DE AHORA no se esconde entre las viejas.
+    _of(archive, "ALLSKY", SKY[1]).unlink()
+    _of(archive, "CloudWatcher", WATCHER_DAY + dt.timedelta(minutes=20)).unlink()
+    code, text = _check(archive, capsys)
+    assert code == 1 and "capturas con lecturas que ya faltaban = 1" in text
+    assert "lecturas frescas del crudo que ya faltaban = 1" in text
+
+
+@pytest.mark.parametrize("version, code", [
+    ("0.2.0", 1), (None, 1), ("rara", 1), ("0.3", 1), ("0.3.0", 0), ("0.10.0", 0), ("1.0.0", 0)])
+def test_an_allsky_row_that_readers_ignore_is_red(repo, capsys, version, code):
+    R.run(repo, apply=True)
+    path = _of(repo, "ALLSKY", SKY[3])
+    table = pq.ParquetFile(path).read()
+    i = table.column_names.index("pipeline_version")
+    values = pa.array([version] + table["pipeline_version"].to_pylist()[1:], pa.string())
+    pq.write_table(table.set_column(i, "pipeline_version", values), path)
+    got, text = _check(repo, capsys)
+    assert got == code
+    assert ("FILA CON UNA VERSION QUE NO CUENTA = 1" in text) == bool(code)
+    # El mismo criterio que los lectores, sin compartir codigo con ellos.
+    import duckdb
+    assert duckdb.execute(f"SELECT {NT.ALLSKY_DATED} FROM (SELECT ?::VARCHAR AS pipeline_version)",
+                          [version]).fetchone()[0] == (not code)
+
+
+def test_the_starting_point_is_the_last_commit_shared_with_the_remote(repo, tmp_path, capsys):
+    """Con la correccion ya en un commit local y sin subir, sigue siendo lo de antes."""
+    subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(tmp_path / "remoto.git")],
+                   check=True, capture_output=True)
+    pc = tmp_path / "pc"
+    subprocess.run(["git", "clone", "-q", "-c", "core.autocrlf=false",
+                    str(tmp_path / "remoto.git"), str(pc)], check=True, capture_output=True)
+    R.run(pc, apply=True)
+    _of(pc, "ALLSKY", SKY[3]).unlink()
+    _commit(pc)
+    code, text = _check(pc, capsys)
+    assert code == 1 and "allsky: FILAS PERDIDAS = 300" in text
+    # Contra su propio commit no hay nada que ver, salvo la captura que tiene crudo.
+    code, text = _check(pc, capsys, "--desde", "HEAD")
+    assert code == 0 and "0 ficheros cambiados" in text
+
+
+def test_without_a_starting_point_it_is_not_green(archive, tmp_path, capsys):
+    R.run(archive, apply=True)
+    code, text = _check(archive, capsys)
+    assert code == 1 and "no hay commit de partida" in text
+    _commit(archive)
+    assert _check(archive, capsys)[0] == 0
+    code, text = _check(archive, capsys, "--desde", "no-existe")
+    assert code == 1 and "no hay commit de partida" in text
+    # Una copia suelta DENTRO de otro repo: ese repo no sabe nada de ella.
+    inside = archive / "copia"
+    shutil.copytree(archive / "measurements", inside / "measurements")
+    shutil.copytree(archive / "raw", inside / "raw")
+    code, text = _check(inside, capsys)
+    assert code == 1 and "no hay measurements/" in text
+
+
+def test_the_checker_writes_nothing(repo):
+    R.run(repo, apply=True)
+    before = _tree(repo)
+    CHECK.main(["--archivo", str(repo)])
+    assert _tree(repo) == before
 
 
 def _bundle(target, path):
