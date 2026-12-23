@@ -46,6 +46,7 @@ import tarfile
 import lzma
 from pathlib import Path
 
+from .gitclone import conflicts, pull_reason, require_settled, undoing
 from .queries import DATA_ROOT
 
 ENV_VAR = "ASTROWEATHER_ARCHIVE_REPO"
@@ -292,19 +293,22 @@ def ponerse_al_dia(repo: Path) -> None:
     Si el choque es SOLO en el estado, se resuelve como `fundir_estado`: la
     marca mas reciente de cada trabajo. Durante un rebase la etapa 2 es lo que
     ya estaba arriba y la 3 el commit propio que se reaplica. Cualquier otro
-    choque es un problema de verdad: se aborta el rebase -- el clon vuelve a
-    como estaba, con el commit propio intacto -- y se lanza, para que se vea.
+    choque es un problema de verdad: se deshace -- el clon vuelve a como estaba,
+    con el commit propio intacto -- y se lanza, para que se vea. Tambien el de lo
+    que hubiera SIN commitear, que git da por bueno con codigo 0 (`gitclone`).
     """
+    with undoing(repo):
+        _traer_fundiendo_el_estado(repo)
+
+
+def _traer_fundiendo_el_estado(repo: Path) -> None:
     resultado = _git(repo, "pull", "--rebase", "--autostash")
     for _ in range(20):                      # un commit propio por vuelta
-        if resultado.returncode == 0 and not _rebase_en_curso(repo):
+        conflictos = conflicts(repo)
+        if resultado.returncode == 0 and not _rebase_en_curso(repo) and not conflictos:
             return
-        conflictos = _git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
         if not _rebase_en_curso(repo) or conflictos != [ESTADO]:
-            if _rebase_en_curso(repo):
-                _git(repo, "rebase", "--abort")
-            raise RuntimeError("no se pudo poner el archivo al dia: "
-                               + (resultado.stderr.strip() or ", ".join(conflictos)))
+            raise RuntimeError(pull_reason(repo, resultado))
         arriba = json.loads(_git(repo, "show", f":2:{ESTADO}").stdout)
         propio = json.loads(_git(repo, "show", f":3:{ESTADO}").stdout)
         (repo / ESTADO).write_text(_texto_estado(_fundir(arriba, propio)), encoding="utf-8")
@@ -403,6 +407,7 @@ def push(root: Path | None = None, repo: Path | None = None, *,
     repo = repo_path(repo)
     if repo is None:
         return None
+    require_settled(repo)
     # AL DIA ANTES DE RECOGER, no solo antes de empujar: el estado se funde con
     # el que hay en el clon, y si el clon esta atrasado la fusion se hace contra
     # una version vieja y el commit choca despues con la de arriba.

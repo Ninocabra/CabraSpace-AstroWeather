@@ -10,13 +10,19 @@ alguien la hiciera cada dia. Esto la hace en cada pasada del colector y deja el
 resultado en `estado_colector.json` (bloque `salud`) y, cuando cambia algo que
 importa, en `marcador.json` del repo de datos para que la web lo pinte.
 
+LAS FUENTES CALLADAS (23-12-2026). El polvo llevaba un mes sin un dato y AEMET 18
+dias, y este bloque no decia nada: solo miraba cinco sensores. Ahora cada fuente
+se compara con el periodo que le pone `scheduler.JOBS` (`source_block`), cada
+trabajo con la ultima vez que termino bien, y las claves con su fecha de
+caducidad (`credential_block`).
+
 TRES NIVELES, `ok` / `aviso` / `rojo`, y el nivel general es el peor. Cada
 umbral dice de donde sale junto a su constante. Formato estable, claves,
 unidades y ejemplo: docs/aprendizaje_continuo.md.
 
-BARATO: lee solo las particiones de este mes y del anterior de `measurements`
-(sin la vista deduplicada, que recorre los 75 MB), las filas de nota y el
-registro de decisiones. Medido en el CHANGELOG del 26-10-2026.
+BARATO: lee solo lo escrito en los ultimos dias (`_recent_files`), sin la vista
+deduplicada, que recorre los 75 MB; las filas de nota y el registro de
+decisiones. Medido en docs/aprendizaje_continuo.md, «Coste».
 """
 
 from __future__ import annotations
@@ -24,7 +30,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import os
+import re
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -33,7 +42,7 @@ from .numeros import finito, volcar
 
 UTC = dt.timezone.utc
 logger = logging.getLogger("astroweather.health")
-VERSION = 1
+VERSION = 2          # 2 (23-12-2026): bloques `fuentes` y `credenciales`
 FILENAME = "salud.json"
 LEVELS = ("ok", "aviso", "rojo")
 
@@ -107,6 +116,75 @@ ALLSKY_CUT_FRACTION = 0.05
 # el trabajo esta muerto (rojo).
 DECISION_WARN_DAYS = 2
 DECISION_RED_DAYS = 7
+
+# --- las fuentes calladas ------------------------------------------------------------
+# Aviso con mas de TRES periodos sin dato nuevo. Repasado dia a dia sobre el
+# archivo del 10-09 al 22-12-2026: solo salta en cortes de verdad -- el runner sin
+# arrancar (30-09 y 23 a 25-11), el EPS parado dos veces en noviembre, el polvo, y
+# AEMET --. Rojo solo en lo que alimenta la noche publicada y con mas de SEIS: para
+# el EPS son 3 dias, antes de que sus miembros caduquen aguas arriba (~4). El polvo
+# y AEMET no entran en el veredicto: se quedan en aviso.
+SILENT_PERIODS = 3
+RED_PERIODS = 6
+VITAL_JOBS = {"ensemble", "weathernext", "forecast", "prediccion", "publicar"}
+# Un trabajo con periodo de 10 min no corre cada 10 min sino en cada pasada, y
+# entre pasadas hay hasta 2 h (los mismos huecos que en SENSORS).
+PASS_GAP = dt.timedelta(hours=2)
+
+
+class Source(NamedTuple):
+    """Una fuente del archivo: que trabajo la trae y que filas son suyas."""
+
+    job: str
+    dataset: str
+    sql: str
+    # Viaja al archivo por meses CERRADOS (`archivepush.MONTHLY_TAGS`): fuera del
+    # runner el mes en curso no esta, y no es que falte.
+    monthly: bool = False
+
+
+# Lo que prueba que llego algo nuevo: la hora del dato si es una medida; la de
+# recogida en lo demas (el `run_utc` de Open-Meteo es el dia truncado a 00Z, y los
+# dias de AEMET se publican con 3-4 de retraso).
+NEWEST_COLUMN = {"measurements": "t_utc", "forecasts": "retrieved_at",
+                 "daily_observations": "retrieved_at", "night_publications": "published_utc"}
+
+SOURCES = {
+    "polvo": Source("polvo", "measurements", "source = 'astrocamp_dust_png'"),
+    "aemet_horario_7067Y": Source("aemet_horario", "measurements",
+                                  "source = 'aemet_7067Y_horario'"),
+    "aemet_horario_7072Y": Source("aemet_horario", "measurements",
+                                  "source = 'aemet_7072Y_horario'"),
+    "aemet_horario_7066Y": Source("aemet_horario", "measurements",
+                                  "source = 'aemet_7066Y_horario'"),
+    "aemet_diario": Source("aemet", "daily_observations", "source = 'aemet_opendata'"),
+    "eps": Source("ensemble", "forecasts", "model = 'ecmwf_ifs025' AND member IS NOT NULL"),
+    "weathernext": Source("weathernext", "forecasts", "model = 'weathernext3'", monthly=True),
+    "ecmwf": Source("forecast", "forecasts", "model = 'ecmwf_ifs'"),
+    "ecmwf_025": Source("forecast", "forecasts", "model = 'ecmwf_ifs025' AND member IS NULL"),
+    "icon": Source("forecast", "forecasts", "model = 'icon_seamless'"),
+    "gfs": Source("forecast", "forecasts", "model = 'gfs_seamless'"),
+    "meteofrance": Source("forecast", "forecasts", "model = 'meteofrance_seamless'"),
+    "aerosol": Source("aerosol", "forecasts", "model = 'cams_openmeteo'"),
+    "aerosol_especies": Source("aerosol", "forecasts", "model = 'cams_ads'"),
+    "prediccion": Source("prediccion", "forecasts", "model = 'astroweather'"),
+    "noche_publicada": Source("publicar", "night_publications", "true"),
+}
+
+# Los trabajos sin fila en SOURCES, y por que. De ellos se vigila solo cuando
+# terminaron bien por ultima vez. Un trabajo nuevo tiene que entrar en un sitio o
+# en el otro (`tests/test_fuentes_calladas.py`): es lo que le falto al polvo.
+JOBS_WITHOUT_SOURCE = {
+    **dict.fromkeys(("sensores", "tess", "tess_vivo", "allsky"),
+                    "sus lecturas las juzga el bloque `sensores`"),
+    **dict.fromkeys(("nubes", "ahora"), "publican en el repo de datos, no en el archivo"),
+    **dict.fromkeys(("verificacion", "suelo", "nota", "techo_curva", "nube_curva", "modelo_d1",
+                     "seeing_terciles", "credenciales"), "calculan, no recogen"),
+    **dict.fromkeys(("salud", "archivo"), "son los que lo cuentan: si no corren, no hay bloque"),
+}
+
+# Que trabajos mueren con cada clave de `scheduler.CREDENTIAL_DEADLINES`.
+CREDENTIAL_JOBS = {"AEMET_API_KEY": ("aemet", "aemet_horario")}
 
 
 def _worst(*levels: str) -> str:
@@ -183,50 +261,89 @@ def score_block(scores: dict, today: dt.date, prefix: str = "d0") -> dict:
 
 # --- los sensores ------------------------------------------------------------------
 
-def _recent_globs(root: Path, now: dt.datetime) -> list[str]:
+def _recent_globs(root: Path, now: dt.datetime, dataset: str = "measurements") -> list[str]:
     """Las particiones de este mes y del anterior. Un fichero se particiona por su
     PRIMERA fila, asi que un relleno de dias atras puede caer en el mes anterior;
     mas atras no llega ninguno de los trabajos que corren a diario."""
-    first = now.replace(day=1)
-    previous = (first - dt.timedelta(days=1)).replace(day=1)
     out = []
-    for t in (previous, first):
-        d = Path(root) / "measurements" / "site=nerpio" / f"year={t:%Y}" / f"month={t:%m}"
+    for t in (_previous_month(now), now):
+        d = Path(root) / dataset / "site=nerpio" / f"year={t:%Y}" / f"month={t:%m}"
         if d.is_dir() and any(d.glob("*.parquet")):
             out.append((d / "*.parquet").as_posix())
     return out
 
 
-def sensor_block(root: Path, now: dt.datetime) -> dict:
+def _previous_month(now: dt.datetime) -> dt.datetime:
+    return (now.replace(day=1) - dt.timedelta(days=1)).replace(day=1, hour=0, minute=0,
+                                                               second=0, microsecond=0)
+
+
+def _sensor_days(now: dt.datetime) -> list[dt.date]:
+    return [now.date() - dt.timedelta(days=i) for i in range(SENSOR_DAYS, 0, -1)]
+
+
+def _recent_files(root: Path, now: dt.datetime, dataset: str) -> str:
+    """Los ficheros ESCRITOS en los ultimos SENSOR_DAYS + 2 dias, como lista SQL.
+
+    El nombre empieza por la hora de escritura (`archive.write_canonical`), y lo
+    medido esta semana no se pudo escribir antes. Son ~730 de los ~4.000 que hay
+    en dos meses de `measurements`: abrirlos todos era casi todo el coste. Los que
+    no llevan hora (WeatherNext por mes cerrado) entran siempre.
+
+    De AEMET diario se mira en todas las particiones (son ~100 ficheros): al
+    renovar la clave, un hueco de meses entra en UN fichero en la del primer dia.
+    """
+    since = f"{now - dt.timedelta(days=SENSOR_DAYS + 2):%Y%m%dT%H%M%SZ}"
+    folders = ([Path(g).parent for g in _recent_globs(root, now, dataset)]
+               if dataset != "daily_observations" else (Path(root) / dataset).glob("site=nerpio/*/*"))
+    found = (f for folder in folders for f in folder.glob("*.parquet"))
+    files = [f for f in found if not re.match(r"\d{8}T\d{6}Z", f.name) or f.name[:16] >= since]
+    return _sql_list(f.as_posix() for f in files)
+
+
+def _sql_list(paths) -> str:
+    """`['a', 'b']`, o cadena vacia si no hay ninguno."""
+    quoted = ", ".join(f"'{p}'" for p in paths)
+    return f"[{quoted}]" if quoted else ""
+
+
+def measurement_scan(root: Path, now: dt.datetime) -> dict[str, list]:
+    """`{sensor o fuente: [(dia, lecturas, ultima)]}` de los ultimos SENSOR_DAYS
+    dias, en UNA lectura del disco."""
     import duckdb
-    globs = _recent_globs(root, now)
-    today = now.date()
-    days = [today - dt.timedelta(days=i) for i in range(SENSOR_DAYS, 0, -1)]
+    labels = {**{name: spec["sql"] for name, spec in SENSORS.items()},
+              **{name: spec.sql for name, spec in SOURCES.items()
+                 if spec.dataset == "measurements"}}
+    out: dict[str, list] = {name: [] for name in labels}
+    files = _recent_files(root, now, "measurements")
+    if not files:
+        return out
+    con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
+    label = "CASE " + " ".join(f"WHEN {sql} THEN '{name}'" for name, sql in labels.items()) + " END"
+    # UNA lectura para todos (eran cinco y costaban 2,1 s de los 2,5 del bloque).
+    # Por instrumento y sin repetidos -- el raspador archiva la misma lectura
+    # varias veces --; de un grupo con dos instrumentos, el que mas lee.
+    rows = con.execute(f"""
+        SELECT label, instrument_id, CAST(t_utc AS DATE), count(DISTINCT t_utc), max(t_utc)
+        FROM (SELECT {label} AS label, instrument_id, t_utc
+              FROM read_parquet({files}, union_by_name=true)
+              WHERE t_utc >= ? AND t_utc <= ?)
+        WHERE label IS NOT NULL
+        GROUP BY 1, 2, 3
+    """, [dt.datetime.combine(_sensor_days(now)[0], dt.time(), UTC), now]).fetchall()
+    for name, _, day, n, t in rows:
+        out[name].append((day, int(n), NT.aware(t)))
+    return out
+
+
+def sensor_block(root: Path, now: dt.datetime, scan: dict[str, list] | None = None) -> dict:
+    scan = measurement_scan(root, now) if scan is None else scan
+    days = _sensor_days(now)
     out = {}
-    by_sensor: dict[str, list] = {name: [] for name in SENSORS}
-    if globs:
-        con = duckdb.connect()
-        con.execute("SET TimeZone = 'UTC'")
-        files = "[" + ", ".join(f"'{g}'" for g in globs) + "]"
-        label = "CASE " + " ".join(f"WHEN {spec['sql']} THEN '{name}'"
-                                   for name, spec in SENSORS.items()) + " END"
-        # UNA lectura para los cinco (eran cinco y costaban 2,1 s de los 2,5 del
-        # bloque). Por instrumento y sin repetidos -- el raspador archiva la
-        # misma lectura varias veces --; de un grupo con dos instrumentos, el que
-        # mas lee.
-        rows = con.execute(f"""
-            SELECT sensor, instrument_id, CAST(t_utc AS DATE), count(DISTINCT t_utc), max(t_utc)
-            FROM (SELECT {label} AS sensor, instrument_id, t_utc
-                  FROM read_parquet({files}, union_by_name=true)
-                  WHERE t_utc >= ? AND t_utc <= ?)
-            WHERE sensor IS NOT NULL
-            GROUP BY 1, 2, 3
-        """, [dt.datetime.combine(days[0], dt.time(), UTC), now]).fetchall()
-        for sensor, _, day, n, t in rows:
-            by_sensor[sensor].append((day, int(n), NT.aware(t)))
     for name, spec in SENSORS.items():
         counts, last = {}, None
-        for day, n, t in by_sensor[name]:
+        for day, n, t in scan[name]:
             counts[day] = max(counts.get(day, 0), n)
             last = t if last is None or t > last else last
         yesterday = counts.get(days[-1], 0)
@@ -242,8 +359,12 @@ def sensor_block(root: Path, now: dt.datetime) -> dict:
             reasons.append(f"{yesterday} lecturas el {days[-1]:%d-%m} de {spec['esperadas_dia']} "
                            f"esperadas ({fraction:.0%})")
         if fresh != "ok":
+            # La HORA de la lectura y no su edad: el motivo se publica, y una edad
+            # cambia en cada pasada. Con el CloudWatcher caido desde el 18-12-2026,
+            # `marcador.json` hacia ~37 commits al dia por ese numero.
             reasons.append("sin lecturas" if age is None else
-                           f"ultima lectura hace {age:.1f} h (aviso > {spec['edad_aviso_h']:g} h)")
+                           f"ultima lectura el {last:%d-%m %H:%M} UTC "
+                           f"(aviso a las {spec['edad_aviso_h']:g} h)")
         out[name] = {"nivel": level, "motivo": "; ".join(reasons) or "al dia",
                      "ultima_utc": last.isoformat(timespec="seconds") if last else None,
                      "edad_h": _r(age, 1), "lecturas_ayer": yesterday,
@@ -311,6 +432,169 @@ def allsky_cut_block(root: Path, now: dt.datetime) -> dict:
             "motivo": motivo}
 
 
+# --- las fuentes calladas y las claves --------------------------------------------------
+
+def _newest(files: str, names: list[str], column: str, now: dt.datetime) -> dict:
+    """`{fuente: su dato mas nuevo en esos ficheros, o None}`."""
+    import duckdb
+    if not names or not files:
+        return dict.fromkeys(names)
+    con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
+    columns = ", ".join(f"max({column}) FILTER (WHERE {SOURCES[n].sql})" for n in names)
+    row = con.execute(f"SELECT {columns} FROM read_parquet({files}, union_by_name=true) "
+                      f"WHERE {column} <= ?", [now]).fetchone()
+    return {n: NT.aware(t) if t else None for n, t in zip(names, row)}
+
+
+def newest_data(root: Path, now: dt.datetime, scan: dict[str, list] | None = None,
+                known: dict[str, dt.datetime] | None = None) -> dict[str, dt.datetime | None]:
+    """El dato mas nuevo de cada fuente, o None si no hay ninguno en dos meses.
+
+    Se mira en lo escrito esta semana. La que no aparece ahi ya esta callada:
+    desde cuando, lo dice el bloque de la pasada anterior (`known`) y, la primera
+    vez, los dos meses enteros. Asi el coste se paga una vez y la fecha no se
+    pierde cuando el ultimo dato sale de los dos meses.
+    """
+    scan = measurement_scan(root, now) if scan is None else scan
+    newest: dict[str, dt.datetime | None] = {}
+    for dataset, column in NEWEST_COLUMN.items():
+        names = [name for name, spec in SOURCES.items() if spec.dataset == dataset]
+        if dataset == "measurements":
+            found = {n: max((t for _, _, t in scan[n]), default=None) for n in names}
+        else:
+            found = _newest(_recent_files(root, now, dataset), names, column, now)
+        found.update({n: known[n] for n in names if found[n] is None and n in (known or {})})
+        lost = [n for n in names if found[n] is None]
+        found.update(_newest(_sql_list(_recent_globs(root, now, dataset)), lost, column, now))
+        newest.update(found)
+    return newest
+
+
+def _previous_silent(previous: dict | None) -> dict[str, dict]:
+    return ((previous or {}).get("fuentes") or {}).get("calladas") or {}
+
+
+def _known_silent(previous: dict | None) -> dict[str, dt.datetime]:
+    """Desde cuando callaba cada fuente segun el bloque anterior. Las entradas de
+    trabajo no valen: su fecha es la de la ultima pasada buena, no la de un dato."""
+    return {name: dt.datetime.fromisoformat(entry["ultima_utc"])
+            for name, entry in _previous_silent(previous).items()
+            if name in SOURCES and entry.get("de") == "fuente" and entry.get("ultima_utc")}
+
+
+def _known_errors(previous: dict | None, last_ok: dict | None) -> dict[str, str]:
+    """Con que fallaba cada trabajo callado, si en esta pasada no ha terminado bien.
+
+    `nota` no se intenta de 00 a 10 UTC: sin esto su error se borraria del motivo
+    cada madrugada y volveria cada manana, con un commit cada vez.
+    """
+    return {entry["trabajo"]: entry["error"] for entry in _previous_silent(previous).values()
+            if entry.get("error") and entry["trabajo"] not in (last_ok or {})}
+
+
+def _silence_level(age: dt.timedelta | None, period: dt.timedelta, vital: bool) -> str:
+    """`age` None: nada en todo lo que se ha mirado."""
+    if age is not None and age <= SILENT_PERIODS * period:
+        return "ok"
+    return "rojo" if vital and (age is None or age > RED_PERIODS * period) else "aviso"
+
+
+def source_block(now: dt.datetime, newest: dict[str, dt.datetime | None],
+                 done: dict[str, dt.datetime], errors: dict[str, str] | None = None) -> dict:
+    """Que fuentes llevan mas de tres periodos sin dato nuevo, y que trabajos sin
+    terminar bien.
+
+    Son dos preguntas porque ninguna basta: la clave de AEMET caduco y el trabajo
+    siguio diciendo «ok» con cero filas; `nubes` no deja nada en el archivo que
+    mirar. Un trabajo solo sale aparte si ninguna de sus fuentes sale ya.
+    """
+    from .scheduler import JOBS
+    errors = errors or {}
+    silent: dict[str, dict] = {}
+
+    def judge(kind, name, job, last, reference, since, never):
+        period = max(JOBS[job].periodo, PASS_GAP)
+        level = _silence_level(reference - last if last else None, period, job in VITAL_JOBS)
+        if level == "ok":
+            return
+        reason = f"{since} el {last:%d-%m-%Y %H:%M} UTC" if last else never
+        reason += f" (toca cada {JOBS[job].periodo.total_seconds() / 3600:.3g} h)"
+        if job in errors:
+            # Solo el NOMBRE del tipo (G6): este JSON es publico.
+            reason += f"; el trabajo falla: {errors[job]}"
+        silent[name] = {"nivel": level, "motivo": reason, "de": kind, "trabajo": job,
+                        "error": errors.get(job),
+                        "ultima_utc": last.isoformat(timespec="seconds") if last else None}
+
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    in_runner = os.getenv("GITHUB_ACTIONS") == "true"
+    for name, spec in SOURCES.items():
+        away = spec.monthly and not in_runner
+        if away and now - month_start < dt.timedelta(days=1):
+            continue                    # el mes que acaba de cerrar aun no ha viajado
+        judge("fuente", name, spec.job, newest.get(name), month_start if away else now,
+              "sin dato nuevo desde", f"ni un dato desde el {_previous_month(now):%d-%m-%Y}")
+    explained = {entry["trabajo"] for entry in silent.values()}
+    looked = 0
+    for job, spec in JOBS.items() if done or errors else ():
+        if job in explained or job in ("salud", "archivo"):
+            continue
+        if job not in done and now.hour < (spec.desde_hora_utc or 0):
+            continue                    # recien anadido: todavia no le ha tocado
+        looked += 1
+        judge("trabajo", job, job, done.get(job), now,
+              "no termina bien desde", "no ha terminado bien nunca")
+    return {"nivel": _worst(*(entry["nivel"] for entry in silent.values())),
+            "motivo": (f"{len(silent)} sin novedad: {', '.join(silent)}" if silent else
+                       "todas traen dato nuevo a su ritmo"),
+            "fuentes_miradas": len(SOURCES), "trabajos_mirados": looked, "calladas": silent}
+
+
+def credential_block(now: dt.datetime, newest: dict[str, dt.datetime | None]) -> dict:
+    """Las claves que caducan, con la fecha de `scheduler.CREDENTIAL_DEADLINES`.
+
+    La fecha se escribe a mano al renovar, asi que puede quedarse vieja: si la
+    fuente sigue trayendo datos de despues, la clave vale y lo que falta es la
+    fecha. Es aviso y no rojo, y no se calla: sin ella nadie avisara de la proxima.
+    """
+    from .scheduler import CREDENTIAL_DEADLINES, WARN_DAYS_BEFORE
+    keys = {}
+    for name, expiry in CREDENTIAL_DEADLINES.items():
+        left = (expiry - now.date()).days
+        used = max((t for source, t in newest.items()
+                    if t and SOURCES[source].job in CREDENTIAL_JOBS.get(name, ())), default=None)
+        if left < 0 and used and used.date() > expiry:
+            level, reason = "aviso", (f"caducaba el {expiry:%d-%m-%Y} y sigue trayendo datos: "
+                                      "falta poner su fecha nueva en el codigo")
+        elif left < 0:
+            level, reason = "rojo", f"caduco el {expiry:%d-%m-%Y}: hay que renovarla"
+        elif left <= WARN_DAYS_BEFORE:
+            level, reason = "aviso", f"caduca el {expiry:%d-%m-%Y} (quedan {left} dias)"
+        else:
+            level, reason = "ok", f"vale hasta el {expiry:%d-%m-%Y}"
+        keys[name] = {"nivel": level, "motivo": reason, "caduca": expiry.isoformat()}
+    return {"nivel": _worst(*(k["nivel"] for k in keys.values())),
+            "motivo": "; ".join(f"{name} {k['motivo']}" for name, k in keys.items()
+                                if k["nivel"] != "ok") or "ninguna clave cerca de caducar",
+            "claves": keys}
+
+
+def annotations(block: dict) -> list[str]:
+    """Las fuentes calladas y las claves, como anotaciones de GitHub Actions.
+
+    El log de una pasada en verde no lo abre nadie; las anotaciones salen en la
+    portada del run.
+    """
+    out = []
+    for part in ("credenciales", "fuentes"):
+        level = block.get(part, {}).get("nivel", "ok")
+        if level != "ok":
+            out.append(f"::{'error' if level == 'rojo' else 'warning'}::"
+                       f"[salud] {part}: {block[part]['motivo']}")
+    return out
+
+
 # --- la decision de la curva ----------------------------------------------------------
 
 def decision_block(root: Path, now: dt.datetime) -> dict:
@@ -337,9 +621,16 @@ def decision_block(root: Path, now: dt.datetime) -> dict:
 
 # --- todo junto ----------------------------------------------------------------------
 
-def compute(root: Path | None = None, now: dt.datetime | None = None) -> dict:
+def compute(root: Path | None = None, now: dt.datetime | None = None, *,
+            last_ok: dict[str, dt.datetime] | None = None,
+            last_error: dict[str, str] | None = None) -> dict:
     """El bloque `salud`. Cada parte se calcula aparte: una que falla sale en
-    `aviso` con su error y no tumba a las demas."""
+    `aviso` con su error y no tumba a las demas.
+
+    `last_ok` y `last_error` son lo que ha pasado en ESTA pasada
+    (`scheduler.LAST_OK`, `LAST_ERROR`); lo de las anteriores sale del estado.
+    """
+    from .colector import leer_estado
     from .nightscore import latest_scores
     from .queries import DATA_ROOT
     root = Path(root or DATA_ROOT)
@@ -364,11 +655,28 @@ def compute(root: Path | None = None, now: dt.datetime | None = None) -> dict:
                 "d0": d0, "dm1": dm1}
 
     block["nota"] = guard("nota", nota)
-    block["sensores"] = guard("sensores", lambda: sensor_block(root, now))
+    previous = _previous(root)
+    scan: dict[str, list] = {}
+    newest: dict[str, dt.datetime | None] = {}
+
+    def sensores():
+        scan.update(measurement_scan(root, now))
+        return sensor_block(root, now, scan)
+
+    def fuentes():
+        done = leer_estado(root)
+        for job, when in (last_ok or {}).items():
+            done[job] = max(when, done.get(job, when))
+        newest.update(newest_data(root, now, scan or None, _known_silent(previous)))
+        return source_block(now, newest, done,
+                            {**_known_errors(previous, last_ok), **(last_error or {})})
+
+    block["sensores"] = guard("sensores", sensores)
+    block["fuentes"] = guard("fuentes", fuentes)
+    block["credenciales"] = guard("credenciales", lambda: credential_block(now, newest))
     # El corte de la allsky mira noches cerradas: cambia una vez al dia. Se
     # reutiliza el de la ultima pasada si es de hoy (1,0 s de los 1,6 del bloque,
     # en cada una de las ~48 pasadas diarias).
-    previous = _previous(root)
     cut = (previous or {}).get("allsky_corte")
     if (cut and "noches_miradas" in cut
             and str(previous.get("calculado_utc", ""))[:10] == now.date().isoformat()):
@@ -388,6 +696,7 @@ def compute(root: Path | None = None, now: dt.datetime | None = None) -> dict:
     sensor_levels = ([s["nivel"] for s in sensors.values()] if "nivel" not in sensors
                      else [sensors["nivel"]])
     block["nivel"] = _worst(block["nota"]["nivel"], *sensor_levels,
+                            block["fuentes"]["nivel"], block["credenciales"]["nivel"],
                             block["allsky_corte"]["nivel"], block["curva_techo"]["nivel"])
     return block
 

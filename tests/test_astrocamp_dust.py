@@ -201,6 +201,53 @@ def test_el_grafico_vacio_es_sensor_sin_datos_y_no_cambio_de_escala():
         polvo.digitiza(VACIO, dt.datetime(2026, 11, 25, 17, 40, tzinfo=dt.timezone.utc))
 
 
+@pytest.mark.parametrize("png, error", [
+    (VACIO, polvo.SensorSinDatos), ("encogido", polvo.GeometriaCambiada)])
+def test_lo_que_no_se_puede_leer_se_archiva_una_vez_al_dia(tmp_path, monkeypatch, png, error):
+    """Un trabajo que falla se reintenta en cada pasada: con el sensor caido se
+    archivaron 1.051 graficos vacios (44 MB) del 25-11 al 23-12-2026."""
+    if png == "encogido":
+        png = tmp_path / "encogido.png"
+        Image.open(FIXTURE).resize((1024, 768)).save(png)
+    contenido = Path(png).read_bytes()
+    inicio = dt.datetime(2026, 11, 25, 22, 1, tzinfo=dt.timezone.utc)
+    for pasada in range(8):                               # 22:01, 22:31 ... 01:31
+        cuando = inicio + dt.timedelta(minutes=30 * pasada)
+        monkeypatch.setattr(polvo, "utcnow", lambda: cuando)
+        # Cada PNG es distinto: lleva la hora en el titulo.
+        monkeypatch.setattr(polvo, "fetch", lambda: (contenido + bytes([pasada]), cuando))
+        with pytest.raises(error):
+            polvo.run(root=tmp_path)
+    crudos = sorted(p.name[:13] for p in (tmp_path / "raw").rglob("*.png.gz"))
+    assert crudos == ["20261125T2201", "20261126T0001"]
+
+
+def test_una_lectura_buena_no_cuenta_como_la_muestra_del_fallo(tmp_path, monkeypatch):
+    """A las 08 se lee bien y a las 16 el grafico llega roto: hay que poder verlo.
+    Y la muestra del fallo tampoco tapa la lectura buena de las 20."""
+    for hora, png in ((8, FIXTURE), (16, VACIO), (17, VACIO), (20, FIXTURE)):
+        cuando = dt.datetime(2026, 9, 8, hora, tzinfo=dt.timezone.utc)
+        monkeypatch.setattr(polvo, "utcnow", lambda: cuando)
+        monkeypatch.setattr(polvo, "fetch",
+                            lambda: (png.read_bytes() + bytes([hora]), DIBUJADO))
+        try:
+            polvo.run(root=tmp_path)
+        except polvo.SensorSinDatos:
+            assert hora in (16, 17)
+    crudos = sorted(p.name[:11] for p in (tmp_path / "raw").rglob("*.png.gz"))
+    assert crudos == ["20260908T08", "20260908T16", "20260908T20"]
+
+
+def test_lo_que_se_lee_se_archiva_siempre(tmp_path, monkeypatch):
+    contenido = FIXTURE.read_bytes()
+    for minuto in (0, 30):
+        cuando = DIBUJADO + dt.timedelta(minutes=minuto)
+        monkeypatch.setattr(polvo, "utcnow", lambda: cuando)
+        monkeypatch.setattr(polvo, "fetch", lambda: (contenido + bytes([minuto]), DIBUJADO))
+        assert polvo.run(root=tmp_path)["filas"] > 0
+    assert len(list((tmp_path / "raw").rglob("*.png.gz"))) == 2
+
+
 def test_una_curva_pegada_al_cero_no_se_toma_por_grafico_vacio(tmp_path):
     """El caso que el detector de vacio podria comerse: aire limpisimo."""
     _, serie, _ = _digitaliza_imagen(_inyecta(np.full(N, 0.5)), tmp_path)

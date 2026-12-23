@@ -54,6 +54,29 @@ STATIONS = {
 DEFAULT_STATION = "7067Y"
 
 
+class ClaveRechazada(RuntimeError):
+    """AEMET no acepta la clave (caducada o invalida). Renovarla es cosa de Nino:
+    docs/aprendizaje_continuo.md, «Renovar la clave de AEMET»."""
+
+
+class AemetSinRespuesta(RuntimeError):
+    """No llego ni un dato y al menos una peticion dio ERROR.
+
+    Hasta el 23-12-2026 esto acababa en «ok, filas=0»: el trabajo marcaba su
+    fecha y no reintentaba en 8 o 24 h. Asi se perdio el dia 28-11 (limite de
+    peticiones) y asi paso 18 dias la clave caducada el 05-12 sin un solo fallo
+    en el log. Al levantar, el trabajo sigue vencido y se reintenta en la pasada
+    siguiente.
+    """
+
+
+def _comprueba_respuesta(total: int, errores: list[str]) -> None:
+    if errores and not total:
+        raise AemetSinRespuesta("; ".join(errores))
+    if errores:
+        print(f"::warning::[aemet] respuesta parcial: {'; '.join(errores)}")
+
+
 def _api_key() -> str:
     """A 3-month token, never committed. Environment first, then .env."""
     return leer_secreto("AEMET_API_KEY")
@@ -91,6 +114,11 @@ def _get(path: str, key: str):
     pudo leer desde aqui (su ayuda y su swagger no cargan sin navegador) y solo
     la confirman fuentes de terceros, y sin poder probarlo contra la API real no
     se cambia lo que funciona. Pendiente de que alguien lo pruebe con su clave.
+
+    Devuelve `(datos, "")`; `([], nota)` si AEMET contesta que no hay datos, que
+    es una respuesta valida; `(None, nota)` si algo fallo. Y levanta
+    `ClaveRechazada` si lo que falla es la clave: con ella mal no hay nada mas
+    que pedir.
     """
     # Sin redirecciones: un 30x podria llevar el GET (con la clave en la query)
     # a otro host o esquema saltandose la validacion de arriba.
@@ -99,8 +127,14 @@ def _get(path: str, key: str):
     if 300 <= getattr(respuesta, "status_code", 200) < 400:
         return None, f"redireccion HTTP {respuesta.status_code} no seguida"
     envelope = respuesta.json()
-    if envelope.get("estado") != 200:
-        return None, envelope.get("descripcion", "")
+    estado = envelope.get("estado")
+    if estado != 200:
+        nota = str(envelope.get("descripcion", "")) or f"estado {estado}"
+        # Lo que contesto el 05-12-2026: "La API Key ha expirado. Genere una
+        # nueva API Key".
+        if estado in (401, 403) or ("api key" in nota.lower() and estado not in (404, 429)):
+            raise ClaveRechazada(nota)
+        return ([] if estado == 404 else None), nota
     if not _url_de_datos_valida(envelope.get("datos")):
         return None, "url de datos fuera de https://" + DATOS_HOST
     payload = requests.get(envelope["datos"], timeout=90, allow_redirects=False)
@@ -195,9 +229,12 @@ def run_hourly(site: Site = NERPIO, *, stations: tuple[str, ...] | None = None,
     """
     key = _api_key()
     total = 0
+    errores = []
     for station in (stations or tuple(STATIONS)):
         retrieved_at = utcnow()
         payload, note = _get(f"/observacion/convencional/datos/estacion/{station}", key)
+        if payload is None:
+            errores.append(f"{station}: {note}")
         if not payload:
             print(f"[fetch_aemet horario] {station}: sin datos ({note})")
             time.sleep(pause)
@@ -211,6 +248,7 @@ def run_hourly(site: Site = NERPIO, *, stations: tuple[str, ...] | None = None,
               f"({rows[0]['t_utc']:%H:%M} -> {rows[-1]['t_utc']:%H:%M} UTC)"
               if rows else f"[fetch_aemet horario] {station}: 0 horas")
         time.sleep(pause)
+    _comprueba_respuesta(total, errores)
     return total
 
 
@@ -226,11 +264,15 @@ def _chunks(start: date, end: date, months: int = 6):
 
 
 def run(site: Site = NERPIO, *, station: str = DEFAULT_STATION,
-        start: date | None = None, end: date | None = None, pause: float = 2.0) -> int:
+        start: date | None = None, end: date | None = None, pause: float = 2.0,
+        stop_on_error: bool = False) -> int:
+    """`stop_on_error`: no pide mas ventanas tras una que falla. El relleno de anios
+    a mano sigue con las demas."""
     key = _api_key()
     start = start or HISTORY_START
     end = end or datetime.now(timezone.utc).date()
     total = 0
+    errores = []
 
     for window_start, window_end in _chunks(start, end):
         path = (
@@ -240,6 +282,10 @@ def run(site: Site = NERPIO, *, station: str = DEFAULT_STATION,
         )
         retrieved_at = utcnow()
         payload, note = _get(path, key)
+        if payload is None:
+            errores.append(f"{window_start}..{window_end}: {note}")
+            if stop_on_error:
+                break
         if not payload:
             print(f"[fetch_aemet] {window_start}..{window_end}: sin datos ({note})")
             time.sleep(pause)
@@ -254,6 +300,7 @@ def run(site: Site = NERPIO, *, station: str = DEFAULT_STATION,
         time.sleep(pause)      # AEMET throttles aggressively
 
     print(f"[fetch_aemet] total {total} dias archivados de {station}")
+    _comprueba_respuesta(total, errores)
     return total
 
 

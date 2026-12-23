@@ -69,7 +69,7 @@ import requests
 from PIL import Image
 from scipy import ndimage
 
-from ..archive import store_raw, utcnow, write_canonical
+from ..archive import DATA_ROOT, store_raw, utcnow, write_canonical
 from ..site import NERPIO, Site
 
 URL = "http://com1.astrocamp.es:81/img/dust.png"
@@ -325,12 +325,37 @@ def to_rows(momentos, serie, diagnostico: dict, site: Site,
     return filas
 
 
+# Lo que no se pudo leer se guarda con otro nombre: si no, el PNG bueno de las 08
+# contaria como la muestra de un fallo de las 16.
+ILEGIBLE = "ilegible.png"
+
+
+def _hay_ilegible_del_dia(site_id: str, cuando: dt.datetime, root: Path | None) -> bool:
+    carpeta = ((root or DATA_ROOT) / "raw" / f"site={site_id}" / f"source={SOURCE}"
+               / f"year={cuando:%Y}" / f"month={cuando:%m}")
+    return any(carpeta.glob(f"{cuando:%Y%m%d}T*.{ILEGIBLE}.gz"))
+
+
 def run(site: Site = NERPIO, *, root: Path | None = None) -> dict:
     retrieved_at = utcnow()
     png, dibujado = fetch()
-    store_raw(png, source=SOURCE, site_id=site.site_id,
-              retrieved_at=retrieved_at, suffix="png", root=root)
-    momentos, serie, diagnostico = digitiza(png, dibujado)
+
+    def guarda_raw(suffix="png"):
+        store_raw(png, source=SOURCE, site_id=site.site_id,
+                  retrieved_at=retrieved_at, suffix=suffix, root=root)
+
+    try:
+        momentos, serie, diagnostico = digitiza(png, dibujado)
+    except Exception:
+        # Un trabajo que falla se reintenta en CADA pasada, no cada 8 h, y el PNG
+        # nunca se repite (lleva la hora en el titulo): con el grafico vacio desde
+        # el 25-11-2026 se archivaban 38 al dia, 1,6 MB, en vez de los 3
+        # previstos (44 MB hasta el 23-12). De lo que no se puede leer basta uno
+        # al dia, que es lo que hace falta para diagnosticarlo.
+        if not _hay_ilegible_del_dia(site.site_id, retrieved_at, root):
+            guarda_raw(ILEGIBLE)
+        raise
+    guarda_raw()
     filas = to_rows(momentos, serie, diagnostico, site, retrieved_at)
     write_canonical(filas, dataset="measurements", site_id=site.site_id, root=root)
 

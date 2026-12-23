@@ -29,10 +29,10 @@ import datetime as dt
 import json
 import logging
 import os
-import subprocess
 from pathlib import Path
 
 from . import numeros
+from .gitclone import commit_file, pull_rebase, require_settled, run_git as _git
 from .site import NERPIO, Site
 from .webexport import build
 
@@ -70,21 +70,6 @@ def _significant(payload: dict) -> str:
                       sort_keys=True, ensure_ascii=False)
 
 
-# Sin ventana de consola. `pythonw.exe` no tiene consola, asi que Windows le
-# CREA una a cada proceso de consola que arranque: con el scheduler local en
-# marcha, cada pasada abria un parpadeo de ventanas de git cada diez minutos, y
-# el 31-08-2026 acabo siendo lo primero que se pregunto al ver la pantalla.
-# `getattr` y no `subprocess.CREATE_NO_WINDOW` a secas: la bandera no existe
-# fuera de Windows, y esto corre tambien en el runner de Actions, que es Linux.
-SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
-
-def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(("git", "-C", str(repo)) + args,
-                          creationflags=SIN_VENTANA,
-                          capture_output=True, text=True, check=False)
-
-
 def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
             repo: Path | None = None, push: bool = True,
             payload: dict | None = None) -> str | None:
@@ -96,6 +81,7 @@ def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
     repo = repo or repo_path()
     if repo is None:
         return None
+    require_settled(repo)
 
     payload = payload if payload is not None else build(site, nights=nights, root=root)
     # Saneado ANTES de comparar: NaN != NaN, y un payload con un NaN repetido
@@ -110,19 +96,15 @@ def publish(site: Site = NERPIO, *, nights: int = 2, root=None,
         if previous is not None and _significant(previous) == _significant(payload):
             return None
 
-    destination.write_text(texto, encoding="utf-8")
-    _git(repo, "add", FILENAME)
-    if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
-        return None
-
     generated = payload.get("generado_utc", "")
-    _git(repo, "commit", "-m", f"Prevision de {generated}")
+    if not commit_file(repo, FILENAME, texto, f"Prevision de {generated}"):
+        return None
     if push:
         # Rebase antes de empujar. Cuando esto corria en un PC, un push
         # rechazado dejaba el commit en local y la pasada siguiente lo
         # reintentaba; desde que la recogida vive en un runner que se DESTRUYE
         # al terminar, "queda en local" significa que se ha perdido.
-        _git(repo, "pull", "--rebase", "--autostash")
+        pull_rebase(repo)
         pushed = _git(repo, "push")
         if pushed.returncode != 0:
             raise RuntimeError(f"publicado en local pero sin subir: {pushed.stderr.strip()}")
@@ -153,6 +135,7 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
     repo = repo or repo_path()
     if repo is None:
         return None
+    require_settled(repo)
 
     from .webexport import _sensores
 
@@ -172,13 +155,10 @@ def publicar_ahora(site: Site = NERPIO, *, root=None, repo: Path | None = None,
         if previo is not None and previo.get("sensores") == contenido["sensores"]:
             return None
 
-    destino.write_text(texto, encoding="utf-8")
-    _git(repo, "add", FICHERO_AHORA)
-    if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
+    if not commit_file(repo, FICHERO_AHORA, texto, f"Sensores de {contenido['leido_utc']}"):
         return None
-    _git(repo, "commit", "-m", f"Sensores de {contenido['leido_utc']}")
     if push:
-        _git(repo, "pull", "--rebase", "--autostash")
+        pull_rebase(repo)
         subido = _git(repo, "push")
         if subido.returncode != 0:
             raise RuntimeError(f"sensores sin subir: {subido.stderr.strip()}")
@@ -207,6 +187,7 @@ def publicar_nubes(site: Site = NERPIO, *, repo: Path | None = None,
     repo = repo or repo_path()
     if repo is None:
         return None
+    require_settled(repo)
 
     if payload is None:
         from .cloudmap import build
@@ -226,13 +207,10 @@ def publicar_nubes(site: Site = NERPIO, *, repo: Path | None = None,
     # campo. Indentado esto pasa de 91 kB a mas de 300 sin anadir NADA legible
     # -- nadie va a leer a mano una cadena de 465 caracteres -- y el repo es
     # publico y se reescribe cuatro veces al dia.
-    destino.write_text(texto, encoding="utf-8")
-    _git(repo, "add", FICHERO_NUBES)
-    if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
+    if not commit_file(repo, FICHERO_NUBES, texto, f"Nubes de mapa de {payload.get('generado_utc', '')}"):
         return None
-    _git(repo, "commit", "-m", f"Nubes de mapa de {payload.get('generado_utc', '')}")
     if push:
-        _git(repo, "pull", "--rebase", "--autostash")
+        pull_rebase(repo)
         subido = _git(repo, "push")
         if subido.returncode != 0:
             raise RuntimeError(f"nubes sin subir: {subido.stderr.strip()}")
@@ -259,6 +237,7 @@ def publicar_marcador(*, payload: dict, repo: Path | None = None,
     repo = repo or repo_path()
     if repo is None:
         return None
+    require_settled(repo)
     payload, texto = _volcar(payload, indent=1)
     destino = repo / FICHERO_MARCADOR
     if destino.exists():
@@ -268,13 +247,10 @@ def publicar_marcador(*, payload: dict, repo: Path | None = None,
             previo = None
         if previo is not None and significant(previo) == significant(payload):
             return None
-    destino.write_text(texto, encoding="utf-8")
-    _git(repo, "add", FICHERO_MARCADOR)
-    if _git(repo, "diff", "--cached", "--quiet").returncode == 0:
+    if not commit_file(repo, FICHERO_MARCADOR, texto, f"Marcador de {payload.get('generado_utc', '')}"):
         return None
-    _git(repo, "commit", "-m", f"Marcador de {payload.get('generado_utc', '')}")
     if push:
-        _git(repo, "pull", "--rebase", "--autostash")
+        pull_rebase(repo)
         subido = _git(repo, "push")
         if subido.returncode != 0:
             raise RuntimeError(f"marcador sin subir: {subido.stderr.strip()}")

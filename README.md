@@ -238,5 +238,7 @@ valores crudos no se publican (términos de uso, sección 3): solo lo derivado.
 
 ## Secretos y caducidades
 
-`.env` (fuera del repo) guarda las claves. **La clave de AEMET caduca el 2026-12-05**;
-regenerar en opendata.aemet.es. Aviso: **2026-11-21**.
+`.env` (fuera del repo) guarda las claves de este PC; el colector usa los secretos de GitHub
+Actions. **La clave de AEMET dura unos tres meses**: su fecha está en `CREDENTIAL_DEADLINES`
+(`astroweather/scheduler.py`), `salud` avisa 14 días antes y los pasos para renovarla están en
+[docs/aprendizaje_continuo.md](docs/aprendizaje_continuo.md), «Renovar la clave de AEMET».

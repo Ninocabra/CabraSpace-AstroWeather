@@ -212,8 +212,7 @@ techo) pierde por +0,136 y otra que dice siempre 0,99 por +0,026: las dos
 
 ## 3. La salud (`salud` en `estado_colector.json` y `marcador.json`)
 
-**Que hace.** En cada pasada (0,6 s; 1,8 s la primera del dia, que mira el
-corte de la allsky) calcula un bloque con tres niveles, `ok` / `aviso` /
+**Que hace.** En cada pasada (tiempos en «Coste», al final) calcula un bloque con tres niveles, `ok` / `aviso` /
 `rojo`; `nivel` es el peor de todos. Lo deja en `data/salud.json`, el colector
 lo copia en `estado_colector.json` (que ya viaja al archivo en cada pasada; la
 fusion entre maquinas conserva el calculado mas tarde) y, si cambio algo que
@@ -230,6 +229,45 @@ historial guarda cuando cambia un nivel o una cifra diaria, no cada pasada.
 | `sensores.*` frescura | edad <= aviso | > aviso | > rojo | techo, CloudWatcher y estacion: aviso 2 h (hueco maximo de septiembre, 2,0 h), rojo 6 h; fotometro 16 / 24 h (no mide de dia: hueco de 13,9 h); allsky 6 / 12 h (tandas de 5 h cada 4 h) |
 | `allsky_corte` | < 3 de 7 noches | >= 3 de 7 | nunca | noches con cielo antes (mediana >= 100 estrellas) y < 5 % de eso desde una hora hasta el alba. Septiembre 13-19: 5 de 7 a las 03 UTC; octubre 19-25: 2 de 7 |
 | `curva_techo` | decision de hace <= 2 dias | 2-7 dias o ninguna | > 7 dias | el examen es diario |
+| `fuentes` | dato nuevo hace <= 3 periodos | > 3 periodos, o ni un dato en dos meses | > 6 periodos, solo en lo que alimenta la noche publicada (EPS, WeatherNext, modelos, prediccion, publicar) | el periodo es el de `scheduler.JOBS`, con un suelo de 2 h. Repasado dia a dia del 10-09 al 22-12-2026: solo salta en cortes de verdad |
+| `credenciales` | faltan > 14 dias | <= 14 dias; o caducada segun la fecha del codigo pero con datos de despues (falta cambiar la fecha) | caducada | `scheduler.CREDENTIAL_DEADLINES` |
+
+### Las fuentes calladas y las claves (23-12-2026)
+
+El polvo llevaba un mes sin un dato y AEMET 18 dias, y nada de esto lo decia:
+solo se miraban cinco sensores. `fuentes` compara el ultimo dato archivado de 16
+fuentes con el periodo de su trabajo, y ademas mira cuando termino bien cada
+trabajo (los que no dejan nada en el archivo, como `nubes`, solo se ven asi).
+Las tablas son `health.SOURCES` y `health.JOBS_WITHOUT_SOURCE`: un trabajo nuevo
+tiene que estar en una de las dos o la bateria falla.
+
+WeatherNext viaja al archivo por meses cerrados. Fuera del runner se compara con
+el dia 1 del mes en curso, no con hoy: si no, saldria callado siempre. El propio
+dia 1 no se mira, porque el mes que acaba de cerrar aun no ha viajado.
+
+Lo que no este en `ok` sale tambien como anotacion en la portada del run de
+Actions. **Nadie recibe un aviso**: ni la web lee `marcador.json` ni un run en
+verde manda correo.
+
+### Renovar la clave de AEMET
+
+Solo puede hacerlo Nino. La clave es gratis y dura unos tres meses (la de
+agosto: pedida el 27-08-2026, caducada el 05-12-2026).
+
+1. Pedirla en https://opendata.aemet.es/centrodedescargas/altaUsuario : correo,
+   captcha y «Enviar». AEMET manda la clave a ese correo.
+2. Ponerla en GitHub: repositorio `Ninocabra/CabraSpace-AstroWeather` ->
+   Settings -> Secrets and variables -> Actions -> `AEMET_API_KEY` -> lapiz
+   (Update) -> pegar -> Update secret. El colector usa ESA. La de `.env` de este
+   PC solo sirve para lanzar cosas de AEMET a mano desde aqui.
+3. Cambiar la fecha en `astroweather/scheduler.py`, `CREDENTIAL_DEADLINES`
+   (`date(2026, 12, 5)`). Si el correo no dice cuando caduca, hoy + 90 dias. Sin
+   este paso `salud` se queda en aviso («falta poner su fecha nueva»).
+4. Comprobar en la pasada siguiente (media hora): en el log,
+   `aemet_horario ok filas=` con un numero mayor que cero.
+
+Los dias que falten en la tabla diaria se piden solos (hasta 180). Las horas no:
+AEMET solo sirve las ultimas 12, y las del corte se pierden.
 
 ### Control en rojo con los datos reales (copia del archivo del 26-10-2026)
 
@@ -242,14 +280,14 @@ Es M11 del informe (octubre: 45 lecturas de techo contra 608 en septiembre): la
 estacion cae igual porque sale de la misma pagina. El fotometro de los
 ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
 
-### Formato de `marcador.json` (estable, version 1)
+### Formato de `marcador.json` (estable, version 2)
 
 ```json
 {
  "generado_utc": "2026-10-26T22:11:23+00:00",
  "formato": "docs/aprendizaje_continuo.md",
  "salud": {
-  "version": 1,
+  "version": 2,
   "calculado_utc": "2026-10-26T22:11:25+00:00",
   "nivel": "rojo",
   "nota": {
@@ -269,6 +307,15 @@ ultimos cuatro dias (446, 178, 205 lecturas) es el hueco de `top_up` (M12).
              "ultimos_dias": {"2026-10-19": 3, "2026-10-25": 4}},
    "cloudwatcher": {"...": "igual"}, "estacion": {}, "fotometro": {}, "allsky": {}
   },
+  "fuentes": {"nivel": "aviso", "motivo": "1 sin novedad: polvo",
+              "fuentes_miradas": 16, "trabajos_mirados": 20,
+              "calladas": {"polvo": {"nivel": "aviso", "de": "fuente", "trabajo": "polvo",
+                "error": "SensorSinDatos",
+                "motivo": "sin dato nuevo desde el 21-11-2026 21:00 UTC (toca cada 8 h); el trabajo falla: SensorSinDatos",
+                "ultima_utc": "2026-11-21T21:00:00+00:00"}}},
+  "credenciales": {"nivel": "rojo", "motivo": "AEMET_API_KEY caduco el 05-12-2026: hay que renovarla",
+                   "claves": {"AEMET_API_KEY": {"nivel": "rojo", "caduca": "2026-12-05",
+                                                "motivo": "caduco el 05-12-2026: hay que renovarla"}}},
   "allsky_corte": {"nivel": "ok", "noches_miradas": 7, "noches_con_corte": 2,
                    "noches_con_corte_temprano": 0, "hora_corte_local": 5, "motivo": "..."},
   "curva_techo": {"nivel": "ok", "motivo": "...", "fecha_utc": "2026-10-26T22:11:09+00:00",
@@ -304,7 +351,9 @@ ensenar el formato: `dif_brier` es capas menos vigente (negativo, gana capas), e
 sale a partir de 10 noches y su `nivel` (la sombra lleva mas de 13 h parada) no cuenta en el
 `nivel` de la salud. `ultimas_noches` trae las 14
 noches anteriores a hoy que tengan fila, en orden. Un cambio de formato sube
-`salud.version`. El bloque `salud` de `estado_colector.json` es el mismo objeto
+`salud.version` (2, el 23-12-2026: `fuentes` y `credenciales`; lo demas, igual).
+Los motivos no llevan edades, solo fechas: cambian cuando cambia algo, no en cada
+pasada. El bloque `salud` de `estado_colector.json` es el mismo objeto
 sin `ultimas_noches`. ~10 kB.
 
 ---
@@ -488,7 +537,7 @@ escala propio: NO VERIFICADO.
 |---|---|---|
 | `nota` | 1 vez al dia | 9,0 s (8,4-9,0) |
 | `techo_curva` | 1 vez al dia | 14,2 s (antes `train()` + `save()`: ~14 s; el examen anade < 1 s) |
-| `salud` | cada pasada | 0,6 s (1,8 s la primera del dia) |
+| `salud` | cada pasada | 1,3 s (mediana de 9, archivo del 23-12-2026; el codigo anterior, medido a la vez, 2,3 s). El 26-10, con menos ficheros, eran 0,6 s |
 | `nube_curva` | 1 vez por semana | 19,3 s (19,2-19,4; 16 s son la verdad del fotometro desde el 21-11-2025, que crece ~1,5 s por mes) |
 | `modelo_d1` | 1 vez por semana, misma pasada | 8 s mas (27,0 s los dos juntos: comparten la verdad) |
 | `publicar` (captura) | cada commit de `noche.json` | una escritura de 2 filas |
@@ -496,7 +545,7 @@ escala propio: NO VERIFICADO.
 La pasada que lleva `nota` y `techo_curva` (la primera tras las 10 UTC) sube
 ~10 s sobre lo que costaba con el `techo_curva` anterior: si una pasada normal
 son 45-47 s, esa pasada pasa a facturar 2 minutos una vez al dia (~30 min al
-mes). `salud` anade 0,6 s a cada pasada. NO medido en el runner (Linux, otra
+mes). `salud` anade 1,3 s a cada pasada. NO medido en el runner (Linux, otra
 CPU). Sin matplotlib: ninguno de los modulos nuevos lo importa.
 
 `nube_curva` y `modelo_d1` anaden ~27 s a UNA pasada por semana (la de las
