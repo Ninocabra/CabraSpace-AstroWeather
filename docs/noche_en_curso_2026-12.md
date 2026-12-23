@@ -17,26 +17,34 @@ pruebas: `tests/test_nowcast.py`.
 
 | Techo | nivel | equivale a | memoria |
 |---|---|---|---|
-| abierto | +3,91 | 98 % | 3,22 h |
-| cerrado | −3,39 | 3 % | 2,64 h |
+| abierto | +3,90 | 98 % | 3,19 h |
+| cerrado | −3,37 | 3 % | 2,64 h |
 
 Son constantes en el código, con fecha (`PARAMS`), y no un fichero de estado: se mueven poco (ajustadas noche a noche
-desde el 27-10, la memoria con techo abierto va de 3,02 a 3,39 h y la de cerrado de 2,34 a 2,67) y un fichero suelto
+desde el 27-10, la memoria con techo abierto va de 2,97 a 3,35 h y la de cerrado de 2,33 a 2,66) y un fichero suelto
 tendría que viajar por el archivo y podría pisarlo una máquina atrasada. Se rehacen con
 `python -m astroweather.nowcast --fit --root <archivo>` (35 s); `nowcast.fit()` y `nowcast.refit()` quedan listas para
 quien quiera meterlas en un examen automático. `curvecontest.py` no se ha tocado.
 
-**Tres garantías que no dependen del ajuste:** una hora cerrada por una puerta de seguridad no sube nunca · un techo
-cerrado nunca sube una hora y uno abierto nunca la baja · sin lectura que valga, sale la publicada tal cual.
+**Cuatro garantías que no dependen del ajuste:** una hora cerrada por una puerta de seguridad no sube nunca · un techo
+cerrado nunca sube una hora y uno abierto nunca la baja · sin lectura que valga, sale la publicada tal cual · si falta
+un dato, el bloque lo dice en `motivo` y no corrige: nunca pone un valor de repuesto.
 
-### Cuándo una lectura no cuenta
+### Cuándo no se corrige
 
 | `motivo` | Cuándo |
 |---|---|
 | `aun_no_abren` | techo cerrado antes de ocaso + 30 min |
 | `lectura_vieja` | más de 90 min, o página congelada (la estación y los detectores parados; no ha pasado nunca de noche en 1.937 paneles) |
 | `sin_lectura` | no hay dato del techo |
+| `sin_seguridad` | hay techo pero falta el «Safe/Unsafe»: no se puede saber si la lectura se contradice |
 | `lectura_contradictoria` | cerrado con el observatorio en «Safe», abierto con «Unsafe», o menos de la mitad de los techos abiertos |
+| `sin_prevision` | nadie ha publicado una previsión para esta noche |
+| `prevision_incompleta` | a la publicada le falta alguna hora de las que quedan, o el dato de su puerta |
+
+En las 1.977 pasadas nocturnas del archivo: 60 `sin_seguridad` (casi todas, páginas crudas que no se guardaron) y
+ninguna con la previsión incompleta. En los `ahora.json` publicados, 24 de 2.375 paneles con techo no traían seguridad,
+y en otros 72 la web de AstroCamp no contestó.
 
 **Abren con el ocaso, no con la noche astronómica.** En 62 aperturas (agosto a diciembre) la mediana es 5 min después
 del ocaso y hora y media antes de la noche astronómica; 44 de las 62 son antes de ocaso + 30 min.
@@ -57,21 +65,21 @@ después. La forma se fijó mirando solo noches anteriores al 27-10 (commit `60e
 
 | A | Publicada | Corregida | «Seguirá como ahora» | Corregida − publicada | Barajada − publicada |
 |---|---|---|---|---|---|
-| 0,5 h | 0,134 | **0,067** | 0,050 | −0,067 [−0,096, −0,042] | +0,194 [+0,118, +0,278] |
-| 1 h | 0,134 | **0,083** | 0,072 | −0,051 [−0,078, −0,027] | +0,158 [+0,094, +0,230] |
-| 2 h | 0,134 | **0,102** | 0,111 | −0,032 [−0,059, −0,008] | +0,087 [+0,048, +0,130] |
-| 3 h | 0,133 | **0,110** | 0,146 | −0,023 [−0,048, +0,000] | +0,044 [+0,015, +0,074] |
-| 4 h | 0,134 | **0,115** | 0,154 | −0,019 [−0,042, +0,002] | +0,022 [+0,000, +0,045] |
-| 6 h | 0,138 | **0,121** | 0,182 | −0,017 [−0,033, −0,003] | +0,006 [−0,007, +0,018] |
+| 0,5 h | 0,134 | **0,067** | 0,050 | −0,067 [−0,096, −0,042] | +0,182 [+0,110, +0,262] |
+| 1 h | 0,134 | **0,083** | 0,072 | −0,051 [−0,078, −0,027] | +0,149 [+0,088, +0,218] |
+| 2 h | 0,134 | **0,102** | 0,111 | −0,032 [−0,059, −0,009] | +0,082 [+0,045, +0,125] |
+| 3 h | 0,133 | **0,110** | 0,146 | −0,023 [−0,048, +0,000] | +0,043 [+0,014, +0,073] |
+| 4 h | 0,134 | **0,115** | 0,154 | −0,019 [−0,041, +0,001] | +0,022 [+0,000, +0,045] |
+| 6 h | 0,138 | **0,121** | 0,182 | −0,017 [−0,033, −0,003] | +0,005 [−0,007, +0,017] |
 
 - **Contra la publicada** gana claro hasta 2 h. A 3 y 4 h la mejora roza el cero: probable, no demostrada.
 - **Contra «seguirá como ahora»** la corregida pierde a 0,5 y 1 h (0,067 y 0,083 contra 0,050 y 0,072) y gana desde las
   2 h. La razón está en las puertas: con el techo abierto y una puerta de viento cerrando la hora, aquí se publica 0 a
-  propósito. Pasó en 5 noches, y a la media hora el techo seguía abierto el 85 % de las veces. En las horas que no
+  propósito. Pasó en 4 noches, y a la media hora el techo seguía abierto el 84 % de las veces. En las horas que no
   cierra ninguna puerta la corregida gana en todos los plazos: 0,035 contra 0,036 a media hora, 0,058 contra 0,065 a
-  1 h, 0,087 contra 0,111 a 2 h y 0,118 contra 0,183 a 6 h.
+  1 h, 0,087 contra 0,111 a 2 h y 0,119 contra 0,183 a 6 h.
 - **Control barajado** (corregir con el techo de otra noche del examen): empeora, como tiene que ser. En 20 barajes el
-  mejor resultado a 4 h es −0,004 y a 6 h −0,007; lo real es −0,019 y −0,017.
+  mejor resultado a 4 h es −0,003 y a 6 h −0,007; lo real es −0,019 y −0,017.
 
 **Las dos primeras horas de la noche y el resto:**
 
@@ -79,9 +87,9 @@ después. La forma se fijó mirando solo noches anteriores al 27-10 (commit `60e
 |---|---|---|
 | 0,5 h | −0,065 [−0,105, −0,025] | −0,067 [−0,098, −0,041] |
 | 1 h | −0,041 [−0,077, −0,009] | −0,053 [−0,084, −0,026] |
-| 2 h | −0,011 [−0,047, +0,022] | −0,035 [−0,065, −0,010] |
-| 3 h | −0,002 [−0,033, +0,030] | −0,024 [−0,051, +0,000] |
-| 4 h | — | −0,019 [−0,042, +0,002] |
+| 2 h | −0,011 [−0,047, +0,022] | −0,036 [−0,065, −0,010] |
+| 3 h | −0,002 [−0,033, +0,029] | −0,024 [−0,051, −0,000] |
+| 4 h | — | −0,019 [−0,041, +0,001] |
 | 6 h | — | −0,017 [−0,033, −0,003] |
 
 Al empezar la noche el techo ayuda solo para la hora siguiente. A 4 y 6 h no hay lecturas: serían de antes del ocaso.
@@ -100,8 +108,8 @@ del ruido después (de −0,012 a −0,004), sin empeorar en ningún plazo. Cuan
 
 | Pasada | Techo | 20 h | 21 h | 22 h | 23 h | 00 h | 02 h | 04 h |
 |---|---|---|---|---|---|---|---|---|
-| 19:31 | abierto | 50>95 | 35>86 | 29>74 | 29>62 | 28>52 | 28>40 | 27>34 |
-| 21:31 | abierto | | 35>97 | 29>93 | 29>84 | 28>73 | 28>52 | 27>40 |
+| 19:31 | abierto | 50>95 | 35>86 | 29>73 | 29>62 | 28>52 | 28>40 | 27>34 |
+| 21:31 | abierto | | 35>97 | 29>93 | 29>84 | 28>72 | 28>52 | 27>39 |
 | **22:01** | **cerrado** | | | 29>5 | 29>9 | 28>13 | 28>20 | 27>23 |
 | 01:01 | cerrado | | | | | | 28>9 | 27>16 |
 
@@ -112,8 +120,8 @@ El cierre no lo ve venir (a las 21:31 daba un 93 % para las 22 h): se entera en 
 | Pasada | Techo | 19 h | 20 h | 21 h | 22 h | 00 h | 02 h | 05 h |
 |---|---|---|---|---|---|---|---|---|
 | 17:01 | cerrado, `aun_no_abren` | 73>73 | 79>79 | 82>82 | 82>82 | 76>76 | 50>50 | 37>37 |
-| 18:31 | cerrado | 73>12 | 79>29 | 82>48 | 82>61 | 76>66 | 50>46 | 37>36 |
-| 19:31 | cerrado | 82>5 | 82>13 | 82>31 | 84>50 | 88>77 | 89>84 | 89>88 |
+| 18:31 | cerrado | 73>12 | 79>29 | 82>49 | 82>61 | 76>66 | 50>46 | 37>36 |
+| 19:31 | cerrado | 82>5 | 82>13 | 82>31 | 84>51 | 88>77 | 89>84 | 89>88 |
 | **20:01** | **abierto** | | 82>97 | 82>95 | 84>94 | 88>92 | 89>91 | 89>90 |
 
 **2-12, abierta entera** (se preveía nube de madrugada y no llegó)
@@ -122,7 +130,7 @@ El cierre no lo ve venir (a las 21:31 daba un 93 % para las 22 h): se entera en 
 |---|---|---|---|---|---|---|---|---|
 | 18:31 | abierto | 87>94 | 58>75 | 41>57 | 33>46 | 32>41 | 33>39 | 42>46 |
 | 22:01 | abierto | | 58>93 | 41>83 | 33>70 | 32>60 | 33>53 | 42>53 |
-| 01:01 | abierto | | | | 33>96 | 32>90 | 33>81 | 42>69 |
+| 01:01 | abierto | | | | 33>96 | 32>90 | 33>80 | 42>69 |
 
 ## 4. El formato, para la web
 
@@ -131,7 +139,7 @@ El cierre no lo ve venir (a las 21:31 daba un 93 % para las 22 h): se entera en 
 | `noche_en_curso` | Qué significa |
 |---|---|
 | objeto | es de noche: del ocaso a la última casilla de noche astronómica (la misma regla que `noche.json`: si el alba cae antes de y media, esa última fracción ya no cuenta) |
-| `null` | no es de noche, o nadie ha publicado una previsión para esta |
+| `null` | no es de noche |
 | la clave no está | el cálculo falló; el motivo queda en el log |
 
 En los dos últimos casos la web pinta `noche.json`, como hasta ahora. Ejemplo real (pasada de las 02:31 UTC del 3-12):
@@ -148,12 +156,12 @@ En los dos últimos casos la web pinta `noche.json`, como hasta ahora. Ejemplo r
  "prevision_utc": "2026-12-02T22:31:57+00:00",
  "horas": [
   {"t_utc": "2026-12-03T02:00:00+00:00", "p_publicada": 0.319, "p_corregida": 0.973, "seguro_para_abrir": true},
-  {"t_utc": "2026-12-03T03:00:00+00:00", "p_publicada": 0.326, "p_corregida": 0.937, "seguro_para_abrir": true},
-  {"t_utc": "2026-12-03T04:00:00+00:00", "p_publicada": 0.361, "p_corregida": 0.865, "seguro_para_abrir": true},
-  {"t_utc": "2026-12-03T05:00:00+00:00", "p_publicada": 0.421, "p_corregida": 0.814, "seguro_para_abrir": true}
+  {"t_utc": "2026-12-03T03:00:00+00:00", "p_publicada": 0.326, "p_corregida": 0.936, "seguro_para_abrir": true},
+  {"t_utc": "2026-12-03T04:00:00+00:00", "p_publicada": 0.361, "p_corregida": 0.863, "seguro_para_abrir": true},
+  {"t_utc": "2026-12-03T05:00:00+00:00", "p_publicada": 0.421, "p_corregida": 0.811, "seguro_para_abrir": true}
  ],
- "ventana": {"desde": "2026-12-03T02:31+00:00", "hasta": "2026-12-03T05:34+00:00", "p_media": 0.896},
- "probabilidad_restante": 0.937,
+ "ventana": {"desde": "2026-12-03T02:31+00:00", "hasta": "2026-12-03T05:34+00:00", "p_media": 0.894},
+ "probabilidad_restante": 0.936,
  "probabilidad_restante_publicada": 0.361,
  "horas_esperadas_restantes": 2.7,
  "horas_esperadas_restantes_publicadas": 1.1,
@@ -166,6 +174,8 @@ En los dos últimos casos la web pinta `noche.json`, como hasta ahora. Ejemplo r
 
 - `noche`: la fecha en que empezó. De madrugada es la de **ayer**, y `noche.json` ya no la lleva (ver abajo).
 - `corregida: false`: las dos columnas de `horas` son iguales y `motivo` dice por qué (tabla del punto 1).
+- Con `sin_prevision`, `horas` va vacía; con `prevision_incompleta` van las que haya. En los dos casos `ventana` y los
+  cuatro totales (`probabilidad_restante…`, `horas_esperadas_restantes…`) son `null`: **no pintarlos como cero**.
 - `observacion.techo`: `"abierto"`, `"cerrado"`, `"parcial"` o `null`. `techos_abiertos` y `techos_total` pueden ser
   `null` con el techo conocido (la página vino sin techos y se usó el último del archivo).
 - `horas`: solo las de noche astronómica que quedan, la que está en curso incluida.

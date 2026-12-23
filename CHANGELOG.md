@@ -20,6 +20,8 @@ apaga en 2,6-3,2 h, y `webpublish.publicar_ahora` lo saca en `ahora.json` como
 `noche_en_curso` (`null` de día; sin la clave si el cálculo falla). Fuera de muestra
 (54 noches, 27-10 a 22-12) el Brier baja 0,067 a media hora, 0,051 a 1 h y 0,032 a
 2 h, y no empeora a ninguna distancia. Las puertas de seguridad siguen cerrando.
+Si falta un dato (el techo, el «Safe/Unsafe», la previsión de alguna hora) no corrige
+y lo dice en `motivo`: ningún valor de repuesto.
 Formato, examen y límites: `docs/noche_en_curso_2026-12.md`.
 
 ---

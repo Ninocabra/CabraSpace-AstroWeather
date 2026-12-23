@@ -158,6 +158,12 @@ def test_abierto_al_ocaso_si_cuenta(block):
     (_panel(_t(5, 22), 1, safety="Safe"), "lectura_contradictoria"),   # 1 de 18
     (_panel(_t(5, 22), 1, safety="Unsafe"), "lectura_contradictoria"),
     (_panel(_t(5, 22), 1, safety=None), "lectura_contradictoria"),
+    # Sin el Safe/Unsafe no se sabe si se contradice: no se supone que no.
+    (_panel(_t(5, 22), 17, safety=None), "sin_seguridad"),
+    (_panel(_t(5, 22), 0, safety=None), "sin_seguridad"),
+    (_panel(_t(5, 22), 0, safety="Desconocido"), "sin_seguridad"),
+    ({"techos_estado_archivo": True, "del_archivo": {"techos": _t(5, 21, 31).isoformat()}},
+     "sin_seguridad"),
     # Pagina congelada: se bajo ahora, pero la estacion lleva tres horas parada.
     (_panel(_t(5, 22), 0, medido_utc=_t(5, 19).isoformat(), fresco=False,
             cielo_fresco=False), "lectura_vieja"),
@@ -186,7 +192,7 @@ def test_89_minutos_todavia_vale_y_pesa_menos_que_una_fresca(block):
 
 
 def test_el_techo_del_archivo_reciente_si_vale(block):
-    b = block(_t(5, 22), {"techos_estado_archivo": True, "estado_seguridad": None,
+    b = block(_t(5, 22), {"techos_estado_archivo": True, "estado_seguridad": "Safe",
                           "del_archivo": {"techos": _t(5, 21, 31).isoformat()}})
     assert b["corregida"] is True and b["observacion"]["techo"] == "abierto"
     assert b["observacion"]["techos_abiertos"] is None
@@ -197,9 +203,57 @@ def test_con_la_estacion_parada_y_los_detectores_vivos_la_pagina_vale(block):
     assert b["corregida"] is True and b["observacion"]["antiguedad_min"] == 0.0
 
 
-def test_diecisiete_de_dieciocho_es_abierto_y_sin_seguridad_basta_el_techo(block):
-    b = block(_t(5, 22), _panel(_t(5, 22), 17, safety=None))
+def test_diecisiete_de_dieciocho_es_abierto(block):
+    b = block(_t(5, 22), _panel(_t(5, 22), 17))
     assert b["corregida"] is True and b["horas"][0]["p_corregida"] > 0.9
+
+
+# --- lo que falta se dice: nunca un valor de repuesto callado -----------------------
+
+TOTALS = ("probabilidad_restante", "probabilidad_restante_publicada", "horas_esperadas_restantes",
+          "horas_esperadas_restantes_publicadas", "ventana")
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda hours: hours.pop(10),                                 # no viene la hora
+    lambda hours: hours[10].update(p_utilizable=None),           # viene sin probabilidad
+    lambda hours: hours[10].update(p_utilizable="alta"),
+    lambda hours: hours[10].pop("seguro_para_abrir"),            # sin saber si hay puerta
+    lambda hours: hours[10].update(t_utc="ayer"),
+])
+def test_si_a_la_prevision_le_falta_una_hora_se_dice_y_no_se_corrige(tmp_path, break_it):
+    entry = _entry(NIGHT, 0.6)
+    break_it(entry["horas"])
+    b = N.tonight_block(_panel(_t(5, 22), 0), data_repo=_repo(tmp_path / "datos", entry),
+                        root=tmp_path, now=_t(5, 22))
+    assert (b["corregida"], b["motivo"]) == (False, "prevision_incompleta")
+    assert b["horas"] and all(h["p_corregida"] == h["p_publicada"] for h in b["horas"])
+    assert [b[k] for k in TOTALS] == [None] * 5
+    assert b["horas_oscuras_restantes"] == 7.6           # de la efemeride, no de lo que vino
+    assert "le faltan horas" in b["texto"] and "missing some hours" in b["texto_en"]
+
+
+def test_una_hora_que_ya_paso_o_de_dia_puede_faltar(tmp_path):
+    entry = _entry(NIGHT, 0.6)
+    entry["horas"] = [h for h in entry["horas"]
+                      if _t(5, 22) <= N._when(h["t_utc"]) < _t(6, 6)]
+    b = N.tonight_block(_panel(_t(5, 22), 0), data_repo=_repo(tmp_path / "datos", entry),
+                        root=tmp_path, now=_t(5, 22))
+    assert b["corregida"] is True and len(b["horas"]) == 8
+
+
+def test_sin_paginas_archivadas_no_se_ajusta_en_silencio(tmp_path):
+    with pytest.raises(FileNotFoundError, match="Safe/Unsafe"):
+        N.safety_history(tmp_path)
+
+
+def test_las_lecturas_sin_seguridad_no_entran_en_el_ajuste():
+    now = _t(5, 20)
+    hours = [{"t": _t(5, h), "p": 0.6, "safe": True, "limits": ""} for h in (20, 21)]
+    for safe, pairs in ((True, 1), (None, 0)):
+        one = N.Pass(NIGHT, now, N.Observation(now, "abierto", 18, 18, safe), now, hours,
+                     [(_t(5, 21, 5), True)])
+        assert len(N.training_pairs([one], {NIGHT: _frame()})) == pairs
 
 
 # --- la puerta sigue cerrando -------------------------------------------------------
@@ -223,8 +277,8 @@ def test_la_lluvia_prevista_sigue_cerrando_con_el_techo_abierto(block, opened):
 def test_una_hora_cerrada_por_puerta_no_sube_aunque_traiga_probabilidad():
     """Si otra formula publicara p > 0 en una hora con puerta, tampoco se sube."""
     f = _frame()
-    hours = [{"t": _t(5, 22), "p": 0.2, "safe": False, "limits": "lluvia"},
-             {"t": _t(5, 23), "p": 0.2, "safe": True, "limits": "nubes"}]
+    hours = [{"t": _t(5, 22) + dt.timedelta(hours=k), "p": 0.2, "safe": k > 0,
+              "limits": "nubes" if k else "lluvia"} for k in range(8)]
     left, _, _ = N.correct_hours(hours, N.Observation(_t(5, 22), "abierto", 18, 18, True),
                                  _t(5, 22), sunset=f.sunset, dusk=f.dusk_astronomical,
                                  dawn=f.dawn_astronomical)
@@ -272,9 +326,15 @@ def test_una_captura_del_futuro_no_se_mira(tmp_path):
 def test_sin_prevision_para_esta_noche_no_se_inventa_una(tmp_path, caplog):
     repo = _repo(tmp_path / "datos", _entry(dt.date(2026, 12, 6), 0.6))
     with caplog.at_level(logging.WARNING, logger="astroweather.nowcast"):
-        assert N.tonight_block(_panel(_t(5, 22), 0), data_repo=repo, root=tmp_path,
-                               now=_t(5, 22)) is None
+        b = N.tonight_block(_panel(_t(5, 22), 0), data_repo=repo, root=tmp_path, now=_t(5, 22))
     assert "ninguna prevision publicada" in caplog.text
+    # Se dice en el bloque: `null` es "no es de noche", y no es lo mismo.
+    assert (b["corregida"], b["motivo"], b["horas"]) == (False, "sin_prevision", [])
+    assert [b[k] for k in TOTALS] == [None] * 5 and b["prevision_utc"] is None
+    assert b["observacion"]["techo"] == "cerrado" and b["horas_oscuras_restantes"] == 7.6
+    assert b["texto"] == "No hay previsión publicada para lo que queda de noche."
+    dawn = _frame().dawn_astronomical
+    assert N.tonight_block(_panel(dawn, 0), data_repo=repo, root=tmp_path, now=dawn) is None
 
 
 @pytest.mark.parametrize("night, now, clock", [

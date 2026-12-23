@@ -33,6 +33,14 @@ CUANDO NO SE TOCA NADA (se devuelve la publicada tal cual, y se dice el motivo):
   algunos techos abiertos. Pasada la primera hora tras el ocaso, un techo cerrado
   estaba abierto una hora despues el 51 % de las veces con "Safe" y el 8 % con
   "Unsafe". (Todo esto: `tools/noche_en_curso.py --aperturas`.)
+* `sin_seguridad`: hay techo pero no vino el "Safe/Unsafe". Sin el no se puede
+  saber si la lectura se contradice, y suponer que no seria un valor de repuesto.
+* `sin_prevision` / `prevision_incompleta`: nadie ha publicado esta noche, o a lo
+  publicado le falta alguna hora de las que quedan (o el dato de su puerta). El
+  bloque sale igual, para decirlo, con los totales a `null`: sumar las horas que
+  hay daria una noche mas corta sin avisar.
+
+NADA DE REPUESTOS CALLADOS: lo que falta sale en `motivo` y no se corrige.
 
 TRES GARANTIAS que no dependen del ajuste:
 
@@ -113,8 +121,8 @@ class Params:
 # Estos salen de las 77 noches con lecturas que cuentan entre el 29-08 y el
 # 16-12-2026 (del 17 al 22-12 una puerta cerro todas las horas: no ensenan nada).
 # El examen NO se hizo con ellos, sino con los de cada noche anterior.
-PARAMS = Params(open_level=3.91, closed_level=-3.39, open_memory_h=3.22, closed_memory_h=2.64,
-                fitted_at="2026-12-23", nights=77, pairs=12164, last_night="2026-12-16")
+PARAMS = Params(open_level=3.90, closed_level=-3.37, open_memory_h=3.19, closed_memory_h=2.64,
+                fitted_at="2026-12-23", nights=77, pairs=11988, last_night="2026-12-16")
 
 
 # --- la correccion --------------------------------------------------------------
@@ -211,8 +219,10 @@ def evidence(obs: Observation, now: dt.datetime,
         return None, "aun_no_abren"
     if obs.state == "parcial":
         return None, "lectura_contradictoria"
+    if obs.safe is None:
+        return None, "sin_seguridad"
     is_open = obs.state == "abierto"
-    if obs.safe is not None and obs.safe != is_open:
+    if obs.safe != is_open:
         return None, "lectura_contradictoria"
     return is_open, None
 
@@ -246,13 +256,37 @@ def remaining_hours(hours: list[dict], now: dt.datetime, dusk: dt.datetime | Non
     return out
 
 
+def night_slots_left(now: dt.datetime, dusk: dt.datetime, dawn: dt.datetime) -> list[dict]:
+    """Las horas de noche que quedan segun la efemeride, haya o no prevision."""
+    first = dusk.replace(minute=0, second=0, microsecond=0)
+    count = int((dawn - first).total_seconds() // 3600) + 1
+    return remaining_hours([{"t": first + dt.timedelta(hours=k), "p": 0.0, "safe": True,
+                             "limits": None} for k in range(count)], now, dusk, dawn)
+
+
+def forecast_gap(left: list[dict], now: dt.datetime, dusk: dt.datetime,
+                 dawn: dt.datetime) -> str | None:
+    """Que le falta a lo publicado para lo que queda de noche; None si nada. Una
+    hora sin el dato de su puerta tampoco vale: no se sabe si se puede subir."""
+    if not left:
+        return "sin_prevision"
+    known = [h for h in left if h["safe"] is not None]
+    if all(any(h["t"] <= slot["t"] < h["slot_end"] for h in known)
+           for slot in night_slots_left(now, dusk, dawn)):
+        return None
+    return "prevision_incompleta"
+
+
 def correct_hours(hours: list[dict], obs: Observation, now: dt.datetime, *,
-                  sunset: dt.datetime, dusk: dt.datetime | None, dawn: dt.datetime | None,
+                  sunset: dt.datetime, dusk: dt.datetime, dawn: dt.datetime,
                   params: Params = PARAMS) -> tuple[list[dict], bool | None, str | None]:
     """Las horas que quedan con su `q` (corregida), lo que dijo la lectura y, si no
     conto, por que. Es la funcion que usan la publicacion y el retroanalisis."""
     left = remaining_hours(hours, now, dusk, dawn)
     is_open, reason = evidence(obs, now, sunset)
+    gap = forecast_gap(left, now, dusk, dawn)
+    if gap:
+        is_open, reason = None, gap
     for h in left:
         if is_open is None:
             h["q"] = h["p"]
@@ -362,6 +396,17 @@ _GATE = {"lluvia": ("lluvia", "rain"), "viento": ("viento", "wind"),
                                                          "an equipment problem")}
 
 
+# Lo que le falta a la PREVISION. No llevan "vale la prevision" ni ventana.
+_GAP = {
+    "sin_prevision": ("No hay previsión publicada para lo que queda de noche.",
+                      "No forecast has been published for the rest of the night."),
+    "prevision_incompleta": ("A la previsión publicada le faltan horas de esta noche: "
+                             "sale tal cual, sin corregir.",
+                             "The published forecast is missing some hours of tonight: "
+                             "shown as it is, uncorrected."),
+}
+
+
 def _clock(t: dt.datetime) -> str:
     """Hora de Nerpio: es la del reloj de quien lo lee, no UTC."""
     return t.astimezone(LOCAL).strftime("%H:%M")
@@ -381,6 +426,8 @@ def _next_full_hour(left: list[dict], now: dt.datetime) -> dict:
 def texts(left: list[dict], is_open: bool | None, reason: str | None, obs: Observation,
           now: dt.datetime, window: dict | None) -> tuple[str, str]:
     """Dos o tres frases, en espanol y en ingles, con la misma informacion."""
+    if reason in _GAP:
+        return _GAP[reason]
     at = _clock(obs.read_utc) if obs.read_utc else ""
     if is_open is None:
         doubt = {
@@ -390,6 +437,10 @@ def texts(left: list[dict], is_open: bool | None, reason: str | None, obs: Obser
                              "alrededor del ocaso",
                              f"Roof closed at {at}, but that says little yet: they usually "
                              "open around sunset"),
+            "sin_seguridad": (f"Techo {obs.state} a las {at}, pero falta el dato de seguridad del "
+                              "observatorio",
+                              f"Roof {'open' if obs.state == 'abierto' else 'closed'} at {at}, but "
+                              "the observatory's safety status is missing"),
             "lectura_contradictoria": (
                 (f"Techo cerrado a las {at} con el observatorio ya en seguro: puede estar a "
                  "punto de abrir",
@@ -446,21 +497,30 @@ def night_label(now: dt.datetime) -> dt.date:
 
 def build_block(published: tuple, obs: Observation, now: dt.datetime, frame,
                 params: Params = PARAMS) -> dict | None:
-    """El bloque, sin tocar disco. None si ya no quedan horas de noche."""
+    """El bloque, sin tocar disco. None si ya no quedan horas de noche.
+
+    Si a lo publicado le falta algo (`forecast_gap`), los totales y la ventana van a
+    None: hechos con las horas que hay parecerian los de la noche entera."""
     from .gates import opening_probability
     generated, hours = published
+    slots = night_slots_left(now, frame.dusk_astronomical, frame.dawn_astronomical)
+    if not slots:
+        return None
     left, is_open, reason = correct_hours(
         hours, obs, now, sunset=frame.sunset, dusk=frame.dusk_astronomical,
         dawn=frame.dawn_astronomical, params=params)
-    if not left:
-        return None
+    complete = reason not in _GAP
     for h in left:          # se redondea UNA vez: horas, ventana y texto, la misma cifra
         h["p"], h["q"] = round(h["p"], 3), round(h["q"], 3)
-    window = longest_window(left)
+    window = longest_window(left) if complete else None
     es, en = texts(left, is_open, reason, obs, now, window)
 
     def night_probability(key):
-        return round(opening_probability([h[key] for h in left], step_hours=left[0]["step_h"]), 3)
+        return (round(opening_probability([h[key] for h in left], step_hours=left[0]["step_h"]), 3)
+                if complete else None)
+
+    def expected_hours(key):
+        return round(sum(h[key] * h["left_h"] for h in left), 1) if complete else None
 
     return {
         "noche": night_label(now).isoformat(),
@@ -487,9 +547,9 @@ def build_block(published: tuple, obs: Observation, now: dt.datetime, frame,
                      "p_media": round(window["p_media"], 3)} if window else None),
         "probabilidad_restante": night_probability("q"),
         "probabilidad_restante_publicada": night_probability("p"),
-        "horas_esperadas_restantes": round(sum(h["q"] * h["left_h"] for h in left), 1),
-        "horas_esperadas_restantes_publicadas": round(sum(h["p"] * h["left_h"] for h in left), 1),
-        "horas_oscuras_restantes": round(sum(h["left_h"] for h in left), 1),
+        "horas_esperadas_restantes": expected_hours("q"),
+        "horas_esperadas_restantes_publicadas": expected_hours("p"),
+        "horas_oscuras_restantes": round(sum(h["left_h"] for h in slots), 1),
         "texto": es,
         "texto_en": en,
         "version": VERSION,
@@ -502,9 +562,9 @@ def tonight_block(panel: dict | None, *, data_repo: Path | None, root: Path | No
     """El bloque `noche_en_curso` de esta pasada, o None fuera de la noche.
 
     De noche quiere decir desde el ocaso hasta la ultima casilla de noche
-    astronomica (`remaining_hours`).
-    None tambien si nadie ha publicado una prevision para esta noche: no hay nada
-    que corregir y este modulo no se inventa una.
+    astronomica (`remaining_hours`). Si nadie ha publicado una prevision para esta
+    noche no se inventa una: sale el bloque sin horas y con `sin_prevision`, que no
+    es lo mismo que "no es de noche".
     """
     from .ephem import night_for
     now = (now or dt.datetime.now(UTC)).astimezone(UTC)
@@ -517,7 +577,7 @@ def tonight_block(panel: dict | None, *, data_repo: Path | None, root: Path | No
     published = published_tonight(night, now, data_repo=data_repo, root=root, site=site)
     if published is None:
         logger.warning("noche en curso: ninguna prevision publicada para la noche del %s", night)
-        return None
+        published = (None, [])
     return build_block(published, observation_from_panel(panel), now, frame, params)
 
 
@@ -565,13 +625,17 @@ def roof_readings(root: Path) -> list[tuple[dt.datetime, int, int]]:
 def safety_history(root: Path) -> dict[dt.datetime, bool]:
     """El "Safe/Unsafe" que decia cada pagina archivada. No esta en
     `measurements`, asi que sale de los .tar.xz de `raw/` (~8 s, 3.500 paginas).
-    La clave es la hora del raspado, la misma `retrieved_at` del techo."""
+    La clave es la hora del raspado, la misma `retrieved_at` del techo. Sin
+    paginas revienta: devolver {} dejaria el ajuste y el examen sin lecturas."""
     import tarfile
     from .site_now import _safety_status
     from .workers.scrape_astrocamp import parse
     out = {}
     base = Path(root) / "raw" / f"site={NERPIO.site_id}" / "source=astrocamp_cloudhtml"
-    for bundle in sorted(base.rglob("*.tar.xz")) if base.is_dir() else ():
+    bundles = sorted(base.rglob("*.tar.xz")) if base.is_dir() else []
+    if not bundles:
+        raise FileNotFoundError(f"sin paginas de AstroCamp en {base}: no hay Safe/Unsafe")
+    for bundle in bundles:
         with tarfile.open(bundle) as tar:
             for member in tar.getmembers():
                 stamp = re.match(r"(\d{8}T\d{6})Z_", member.name)

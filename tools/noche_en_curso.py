@@ -217,7 +217,8 @@ def openings(root, safety):
 def with_forecast(passes, path):
     """Las mismas pasadas con OTRA probabilidad horaria (CSV `t_utc,p`), dejando
     cerradas las horas que cerraba una puerta. Para saber si la correccion
-    aguanta un cambio de formula sin reajustarla."""
+    aguanta un cambio de formula sin reajustarla. Las horas que la otra no trae se
+    quitan, y una pasada a la que le falte alguna no se corrige (`forecast_gap`)."""
     import csv
     with open(path, newline="", encoding="utf-8") as f:
         other = {N._when(r["t_utc"]): float(r["p"]) for r in csv.DictReader(f)}
@@ -255,7 +256,7 @@ def main(argv=None) -> int:
     NT.astropy_offline()
     started = time.time()
     frames: dict = {}
-    safety = {} if args.sin_seguridad else N.safety_history(args.root)
+    safety = N.safety_history(args.root)
     if args.aperturas:
         openings(args.root, safety)
         return 0
@@ -263,6 +264,8 @@ def main(argv=None) -> int:
     print(f"{len(passes)} pasadas de {len({p.night for p in passes})} noches, "
           f"{sum(p.obs.safe is not None for p in passes)} con seguridad "
           f"({time.time() - started:.0f} s)")
+    if args.sin_seguridad:      # como si el Safe/Unsafe nunca llevara la contraria
+        passes = [replace(p, obs=replace(p.obs, safe=p.obs.state == "abierto")) for p in passes]
     if args.noche:
         for night in args.noche:
             show_night(passes, frames, night, N.PARAMS)
