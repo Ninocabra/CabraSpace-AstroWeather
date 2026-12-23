@@ -136,7 +136,7 @@ Lectura:
 ![Fiabilidad](m16_curva_fotometro/fiabilidad.png)
 
 *Figura 1. Fiabilidad de las dos curvas, prequencial, alcances 1-5, nube de las 15 UTC.
-Izquierda: contra el fotómetro. Derecha: contra el consenso de tres sensores. Azul (círculos):
+Izquierda: contra el fotómetro. Derecha: contra el consenso de tres sensores (**con las horas de la allsky mal leídas**, ver CHANGELOG del 23-12-2026; las cifras contra el consenso de este documento no se han recalculado). Azul (círculos):
 curva vieja; naranja (cuadrados): por recogida. Diagonal = calibración perfecta; tamaño ~
 pares.* Las dos curvas se pisan. Lo único que se separa son las casillas con menos de 30
 pares (P ≈ 0,59) y la de 0,64 contra el consenso (0,69 contra 0,71): son horas que cruzan el

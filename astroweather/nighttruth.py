@@ -16,7 +16,8 @@ Lo que hay:
 * Las tres verdades de nubes por hora y su consenso (`sensor_truths`), con los
   limites de cada una medidos en el retroanalisis (seccion 2 del informe del
   26-10-2026): el fotometro no ve la nube gruesa con Luna llena, el CloudWatcher
-  da nublado con cielo calido, la allsky se apaga a las 03 UTC.
+  da nublado con cielo calido, la allsky puede bajar de su umbral con Luna llena
+  y cirros.
 * La verdad del techo por noche (`roof_truth`): la tabla diaria de AstroCamp por
   diferencias entre fotos sucesivas, repartida entre las noches que solapa, y las
   lecturas sueltas donde hay cadencia.
@@ -33,7 +34,6 @@ import json
 import subprocess
 from collections import defaultdict
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 
 UTC = dt.timezone.utc
@@ -41,21 +41,22 @@ UTC = dt.timezone.utc
 # La decision de subir se toma por la tarde: la publicacion vigente a esta hora.
 DECISION_HOUR_UTC = 16
 OPEN_HOURS_MIN = 2.0          # "abrio" = al menos la ventana de dos horas del veredicto
-# Allsky: horas validas y umbral. El umbral es el valle de la distribucion de
-# medianas horarias (5 horas entre 73 y 109 estrellas contra 49-85 por intervalo
-# por encima de 239).
+# Allsky: una hora es despejada con esta mediana de estrellas o mas. Es el valle
+# de la distribucion de medianas horarias en noche cerrada (28-08 a 22-12-2026,
+# 1.002 horas): 168 por debajo de 15 estrellas, 25 entre 50 y 75, 20 entre 75 y
+# 100, 35 entre 100 y 150, 579 por encima de 300. Contra el CloudWatcher y contra
+# el techo, 150 daria algo mas de kappa (0,589 contra 0,559; 0,613 contra 0,575):
+# no se cambia, porque seria afinarlo con el mismo otono con el que se juzga.
 #
-# LAS HORAS VAN POR EL RELOJ DE ESPANA, NO POR UTC (M13, 27-10-2026). La camara
-# de AstroCamp deja de dar estrellas cada madrugada a una hora del reloj local:
-# medido en las 45 noches limpias del 02-09 al 25-10, el corte cae entre las
-# 04:54 y las 06:13 hora local (mediana 05:26), y el 25-10, con el cambio de
-# hora, salto de las 03:44 a las 04:49 UTC: una hora justa en UTC y ninguna en
-# el reloj. Hasta hoy la ventana era 19-02 UTC fija, que en verano son las 21-04
-# locales pero desde el 25-10 tiraba la hora 03 UTC (04 local) con 332 y 410
-# estrellas las dos primeras noches. Cuenta la casilla horaria que TERMINA a las
-# 05:00 locales o antes; el principio lo pone la noche cerrada (Sol < -18).
-ALLSKY_TZ = ZoneInfo("Europe/Madrid")
-ALLSKY_LAST_LOCAL_HOUR = 5
+# NO HAY HORA DE CORTE (23-12-2026). M13 (27-10-2026) la ponia a las 05:00 locales
+# porque la camara parecia apagarse cada madrugada. Era nuestra lectura: las
+# etiquetas de la allsky son UTC y se leian como hora de Madrid, asi que todo
+# estaba guardado dos horas antes en verano y una en invierno, y el "corte" era el
+# amanecer. Con las horas bien, las 159 horas de noche cerrada que tiraba valen lo
+# mismo que las demas (kappa 0,541 contra 0,560 con el CloudWatcher; 0,545 contra
+# 0,578 con el techo) y la ultima hora cerrada de las 38 noches que el CloudWatcher
+# da despejadas tiene 699 estrellas de mediana, ninguna por debajo de 100. La acota
+# la noche cerrada (Sol < -18), como al CloudWatcher.
 ALLSKY_CLEAR_STARS = 100
 OPEN_HOURS_FILE = "open_hours_nerpio.json"
 
@@ -187,14 +188,6 @@ def night_hours(frame: dict) -> list[dt.datetime]:
 
 # --- las tres verdades de nubes y su consenso ------------------------------------
 
-def allsky_hour_valid(h: dt.datetime) -> bool:
-    """La casilla horaria que empieza en `h` termina antes del corte local de la
-    camara (`ALLSKY_LAST_LOCAL_HOUR`). Las horas de tarde siempre valen: quien
-    las acota es la noche cerrada."""
-    local = aware(h).astimezone(ALLSKY_TZ)
-    return not (ALLSKY_LAST_LOCAL_HOUR < local.hour + 1 <= 12)
-
-
 def sensor_truths(photometer: dict[dt.datetime, bool],
                   cw_raw: dict[dt.datetime, tuple[float, int]],
                   sky_raw: dict[dt.datetime, float],
@@ -203,10 +196,9 @@ def sensor_truths(photometer: dict[dt.datetime, bool],
     """Fotometro, CloudWatcher, allsky y consenso, hora a hora (True = despejado).
 
     `keep(h)` acota el periodo. El CloudWatcher y la allsky solo cuentan en noche
-    cerrada (Sol < -18 a la media hora); la allsky ademas solo hasta las 05:00
-    locales (`allsky_hour_valid`). El
-    consenso es la mayoria de las disponibles, con al menos dos y sin empate: es
-    un constructo pragmatico y se declara como tal.
+    cerrada (Sol < -18 a la media hora). El consenso es la mayoria de las
+    disponibles, con al menos dos y sin empate: es un constructo pragmatico y se
+    declara como tal.
     """
     def deep(h):
         return h in eph and eph[h][0] < -18.0
@@ -216,7 +208,7 @@ def sensor_truths(photometer: dict[dt.datetime, bool],
         "cloudwatcher": {h: f >= 0.5 for h, (f, n) in cw_raw.items()
                          if deep(h) and keep(h)},
         "allsky": {h: s >= ALLSKY_CLEAR_STARS for h, s in sky_raw.items()
-                   if deep(h) and allsky_hour_valid(h) and keep(h)},
+                   if deep(h) and keep(h)},
     }
     consensus = {}
     for h in set(T["fotometro"]) | set(T["cloudwatcher"]) | set(T["allsky"]):
