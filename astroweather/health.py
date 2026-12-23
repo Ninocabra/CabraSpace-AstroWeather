@@ -179,7 +179,8 @@ JOBS_WITHOUT_SOURCE = {
                     "sus lecturas las juzga el bloque `sensores`"),
     **dict.fromkeys(("nubes", "ahora"), "publican en el repo de datos, no en el archivo"),
     **dict.fromkeys(("verificacion", "suelo", "nota", "techo_curva", "nube_curva", "modelo_d1",
-                     "seeing_terciles", "credenciales"), "calculan, no recogen"),
+                     "formulas_ajuste", "formula_examen", "sombra", "seeing_terciles",
+                     "credenciales"), "calculan, no recogen"),
     **dict.fromkeys(("salud", "archivo"), "son los que lo cuentan: si no corren, no hay bloque"),
 }
 

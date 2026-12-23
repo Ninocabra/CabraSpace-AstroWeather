@@ -400,6 +400,7 @@ def _solo_fuentes_y_claves(monkeypatch):
     monkeypatch.setattr(H, "sensor_block", lambda *a, **k: {"techo": dict(verde)})
     monkeypatch.setattr(H, "allsky_cut_block", lambda *a, **k: dict(verde))
     monkeypatch.setattr(H, "decision_block", lambda *a, **k: dict(verde))
+    monkeypatch.setattr("astroweather.formulacontest.health_block", lambda *a: dict(verde))
 
 
 @pytest.mark.parametrize("edades, dias, nivel", [

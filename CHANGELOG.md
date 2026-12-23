@@ -12,7 +12,7 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
-## 23-12-2026 (2) — El examen compara fórmulas distintas, y recomienda
+## 23-12-2026 (3) — El examen compara fórmulas distintas, y recomienda
 
 **Cambio.** `formulacontest.py`: un registro de fórmulas del techo y dos exámenes. El
 reajuste de cada una contra ella misma (la de capas, en el trabajo `formulas_ajuste`; la
@@ -44,6 +44,8 @@ sí pasan.
 era, podía publicar la nube cruda de WeatherNext y se leía a sí mismo. Y faltaba la cita
 de Open-Meteo (CC BY 4.0). Con `vigente` nada más cambia: 29.857 valores iguales, 0
 distintos. Informe: `docs/mas_noches_2026-12.md`. Tests: `tests/test_mas_noches.py`.
+
+---
 
 ## 23-12-2026 — La fórmula de capas, en la sombra
 
