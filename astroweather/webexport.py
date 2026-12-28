@@ -32,11 +32,11 @@ from pathlib import Path
 from .advice import Conditions, evaluate as evaluate_advice
 from . import rooflayers
 from .roofcalibration import load_calibrator
-from .ephem import moon_illumination, moon_positions, night_for
+from .ephem import moon_illumination, night_for, sun_positions
 from .extinction import evaluate as evaluate_transparency
 from .gates import GUST_EXTREME
 from .numeros import finito, volcar
-from .queries import DATA_ROOT, night_inputs, night_series
+from .queries import DATA_ROOT, night_inputs, night_series, night_surface
 from .seeing import integrate
 from . import site_now
 from .site import NERPIO, Site
@@ -494,6 +494,10 @@ def _night(day: dt.datetime, site: Site, root=None, *,
     # tipico (17,63, con la Luna arriba) se llevan tres magnitudes, que es un
     # factor 16 de fondo. Publicar solo el mejor invita a creer que el cielo
     # esta asi toda la noche.
+    # CON LA k DE SERIE A PROPOSITO, no con la prevista de la noche. Parece mejor usar la
+    # de verdad y es peor: contra el fotometro, 835 h con Luna de 409 noches, el error
+    # mediano sube de 0,189 a 0,210 mag, y con Luna gruesa y k >= 0,22 de 0,187 a 0,254
+    # (28-12-2026). La ley de dispersion lunar se ajusto con esa k dentro.
     skies = predict(times, site) if night.window_start else []
     de_noche = [s.predicted_mag for s in skies if s.is_night]
     darkest = max(de_noche) if de_noche else None
@@ -665,7 +669,8 @@ def _night(day: dt.datetime, site: Site, root=None, *,
         # maximo -- o sea que esto arregla el numero que se cita sin cambiar el
         # consejo.)
         "consejos": evaluate_advice(_condiciones(
-            night_report, turbulence, transparency, typical, times, site)),
+            night_report, turbulence, transparency, typical, times, site,
+            skies, root)),
     }
 
 
@@ -835,49 +840,134 @@ def _hitos(alt: list, az: list) -> dict:
     return {"i_max": i_max, "i_min": i_min, "i_meridiano": meridiano}
 
 
-def _condiciones(night_report, turbulence, transparency, fondo_tipico, times, site):
-    """Traduce la noche al vocabulario de la base de consejos."""
-    lunas = moon_positions(times, site)
-    ahora = None
+def _partir_por_luna(skies: list) -> dict:
+    """La noche astronomica, partida en horas con Luna y sin ella.
+
+    `moonless` es el tramo SEGUIDO mas largo sin Luna, y solo se rellena si hay de las
+    dos cosas: con Luna toda la noche, o ninguna, no hay nada que repartir.
+    """
+    noche = [s for s in skies if s.is_night]
+    vacio = {"moon_up": False, "moon_altitude_max": None, "moonless": None,
+             "moonless_hours": 0.0, "sky_dark": None, "sky_moon": None}
+    if not noche:
+        return vacio
+    con = [s for s in noche if s.moon_altitude > 0]
+    vacio["moon_altitude_max"] = max(s.moon_altitude for s in noche)
+    if not con:
+        return {**vacio, "sky_dark": statistics.median(s.predicted_mag for s in noche)}
+    tramos, actual = [], []
+    for s in noche + [None]:
+        if s is not None and s.moon_altitude <= 0:
+            actual.append(s)
+        elif actual:
+            tramos.append(actual)
+            actual = []
+    luna = {**vacio, "moon_up": True,
+            "sky_moon": statistics.median(s.predicted_mag for s in con)}
+    if not tramos:
+        return luna
+    mejor = max(tramos, key=lambda t: t[-1].t_utc - t[0].t_utc)
+    desde, hasta = mejor[0].t_utc, mejor[-1].t_utc
+    return {**luna, "moonless": (desde, hasta),
+            "moonless_hours": (hasta - desde).total_seconds() / 3600,
+            "sky_dark": statistics.median(s.predicted_mag for s in mejor)}
+
+
+def _claro_seguido(night_report) -> tuple[tuple | None, float | None]:
+    """El bloque seguido mas largo con probabilidad >= 0,5, y sus horas.
+
+    `best_window` termina en la MARCA de su ultima casilla; aqui cuenta entera, recortada
+    a la noche astronomica."""
+    ventana = night_report.best_window
+    if ventana is None:
+        return None, (0.0 if night_report.hours else None)
+    paso = dt.timedelta(hours=night_report.step_hours)
+    desde, hasta = night_report._clip_to_darkness(ventana[0], ventana[1] + paso)
+    return (desde, hasta), max(0.0, (hasta - desde).total_seconds() / 3600)
+
+
+def _planetas_de_noche(times, site) -> tuple:
+    """Planetas que pasan de 30 grados con el Sol por debajo de -6, y a que hora.
+
+    La rejilla empieza una hora antes del ocaso y acaba una despues del orto: sin mirar
+    el Sol, un planeta de mediodia contaba como objetivo de la noche."""
+    from .skyobjects import planet_positions
+    from .targets import Target
+    oscuro = [t for t, sol in zip(times, sun_positions(times, site)) if sol.altitude < -6]
+    if not oscuro:
+        return ()
+    arriba = []
+    for planeta in planet_positions(oscuro[len(oscuro) // 2], site):
+        alturas, _, _ = Target(planeta["name"], planeta["ra"], planeta["dec"],
+                               "planet", 1.0, "normal").positions(oscuro, site)
+        i = int(alturas.argmax())
+        if alturas[i] >= 30.0:
+            arriba.append((planeta["name"], round(float(alturas[i]), 1), oscuro[i]))
+    return tuple(sorted(arriba, key=lambda p: -p[1]))
+
+
+def _superficie(times, skies, site, root) -> dict:
+    """Humedad, margen de rocio y viento de la noche DE LA QUE SE HABLA.
+
+    Hasta el 28-12-2026 salian del sensor en el momento de publicar, tambien para la
+    noche de maniana: una tarde ventosa ponia en rojo la noche siguiente, y a mediodia
+    el rocio de la madrugada no existia. Ahora es la prevision sin su sesgo, y el sensor
+    solo manda con la noche en curso, que es cuando mide lo que se pregunta.
+    """
+    oscuras = [s.t_utc for s in skies if s.is_night] or list(times)
+    prevista = night_surface(oscuras[0], oscuras[-1], site.site_id, root)
+    if not oscuras[0] <= dt.datetime.now(dt.timezone.utc) <= oscuras[-1]:
+        return prevista
     try:
         ahora = site_now.fetch(site=site)
+        fresco = ahora.meteo_fresh
     except Exception:
-        pass                       # la pagina de AstroCamp se cae a ratos
-    altura_maxima = max((m.altitude for m in lunas), default=None)
-    # Que planetas suben de verdad esta noche. Sin esto, la fila "Planetas y
-    # Luna" solo podia hablar de condiciones, y la primera pregunta no es como
-    # esta el cielo sino si hay algo a lo que apuntar.
-    arriba = []
+        return prevista            # la pagina de AstroCamp se cae a ratos
+    if not fresco:
+        return prevista
+    medida = {campo: valor if _plausible(clave, valor) else None for campo, clave, valor in (
+        ("humidity", "humedad", ahora.rh_out), ("dew_margin", "margen_rocio", ahora.dew_margin),
+        ("wind", "viento_ms", ahora.wind_ms))}
+    margenes = [m for m in (medida["dew_margin"], prevista["dew_margin"]) if m is not None]
+    return {"humidity": prevista["humidity"] if medida["humidity"] is None else medida["humidity"],
+            "wind": prevista["wind"] if medida["wind"] is None else medida["wind"],
+            # Lo que falta de noche puede ser peor que lo de ahora: manda el menor.
+            "dew_margin": min(margenes) if margenes else None}
+
+
+def _condiciones(night_report, turbulence, transparency, fondo_tipico, times, site,
+                 skies=(), root=None):
+    """Traduce la noche al vocabulario de la base de consejos."""
+    luna = _partir_por_luna(skies)
+    usable = None
+    if luna["moonless"]:
+        desde, hasta = luna["moonless"]
+        dentro = [h.usable_probability for h in night_report.hours
+                  if desde - dt.timedelta(minutes=30) <= h.t_utc <= hasta]
+        usable = sum(dentro) / len(dentro) if dentro else None
     try:
-        from .skyobjects import planet_positions
-        from .targets import Target
-        for planeta in planet_positions(times[len(times) // 2], site):
-            alturas, _, _ = Target(planeta["name"], planeta["ra"], planeta["dec"],
-                                   "planet", 1.0, "normal").positions(times, site)
-            pico = float(alturas.max())
-            if pico >= 30.0:
-                arriba.append((planeta["name"], round(pico, 1)))
+        planetas = _planetas_de_noche(times, site)
     except Exception:
-        arriba = []
-    arriba.sort(key=lambda p: -p[1])
+        logger.exception("no se pudo mirar que planetas suben esta noche")
+        planetas = ()
+    claro, claro_horas = _claro_seguido(night_report)
     return Conditions(
         moon_illumination=night_report.moon_illumination,
-        moon_altitude_max=altura_maxima,
-        # Una Luna llena que no sale no molesta a nadie, y el semaforo lo tiene
-        # que saber: la fase sola manda a rojo noches que estan limpias.
-        moon_up=bool(altura_maxima is not None and altura_maxima > 0),
         sky_mag=fondo_tipico,
         seeing_tercile=turbulence.tercile,
         seeing_range=turbulence.range_arcsec,
         aod=transparency.aod_site,
         k_total=transparency.k_total,
         dust_alert=transparency.dust_alert,
+        angstrom=transparency.angstrom,
         open_probability=night_report.opening_probability,
         dark_hours=night_report.dark_hours,
-        humidity=getattr(ahora, "rh_out", None),
-        dew_margin=getattr(ahora, "dew_margin", None),
-        wind=getattr(ahora, "wind_ms", None),
-        planets_up=tuple(arriba),
+        planets_up=planetas,
+        moonless_usable=usable,
+        clear_run=claro,
+        clear_run_hours=claro_horas,
+        **luna,
+        **_superficie(times, skies, site, root),
     )
 
 

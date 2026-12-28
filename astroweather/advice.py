@@ -24,7 +24,7 @@ solo por un canal. Eso es una decision de plan, y es la que se venia a tomar.
 DE DONDE SALEN LOS UMBRALES. Ninguno se inventa aqui:
 
 * Los cortes de cielo por clase, de `targets.SKY_GATE`; el factor por filtro,
-  de `targets.MOON_FILTER_FACTOR` (SPEC 2.3). Si cambian alli, cambia el
+  de `targets.NARROWBAND_FILTERS` (SPEC 2.3). Si cambian alli, cambia el
   semaforo, y no hay dos verdades.
 * Los terciles de seeing, de `seeing.py`.
 * **Separacion a la Luna**: el fondo toca su minimo alrededor de 80-90 grados
@@ -35,7 +35,16 @@ DE DONDE SALEN LOS UMBRALES. Ninguno se inventa aqui:
   y Halfa y SII aguantan la Luna mucho mejor que el **OIII**, que cae en la
   parte azul del espectro donde la dispersion Rayleigh (~lambda^-4) es mucho
   mas fuerte. Por eso el OIII tiene fila propia y no hereda el indulto del
-  Halfa: es el error tipico de la banda estrecha.
+  Halfa: es el error tipico de la banda estrecha. Cuanto aguanta cada uno sale
+  de `targets.NARROWBAND_FILTERS`, y se juzga contra su puerta, no por la fase.
+* **Calima y humo NO son lo mismo** (`extinction.py`): el polvo sahariano es
+  casi neutro (alfa 0,4) y el humo o la bruma fina castigan el azul (alfa 1,6).
+  Hasta el 28-12-2026 este fichero aplicaba al polvo la fisica del humo, y del
+  humo no decia nada.
+
+LA NOCHE SE PARTE POR LA LUNA (28-12-2026). Lo que depende de ella se juzga dos
+veces, con las horas sin Luna y con las demas (`_por_luna`), porque el consejo
+util en media lunacion es CUANDO sacar cada cosa y no un color para toda la noche.
 * **Altura**: a 30 grados se atraviesan ~2 masas de aire y queda ~el 81 % del
   flujo cenital; por debajo de 30-35 la dispersion atmosferica empieza a tenir
   los bordes de las estrellas, y la AAVSO recomienda no medir ahi. De ahi
@@ -48,15 +57,39 @@ DE DONDE SALEN LOS UMBRALES. Ninguno se inventa aqui:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import datetime as dt
+import math
+from dataclasses import dataclass, replace
+from zoneinfo import ZoneInfo
 
-from .targets import MOON_FILTER_FACTOR, SKY_GATE
+from .extinction import total_k
+from .site import NERPIO
+from .site_now import DEW_MARGIN_CRITICAL, DEW_MARGIN_WATCH
+from .targets import NARROWBAND_FILTERS, SKY_GATE
 
-# Fraccion iluminada de la Luna. Los cortes son los puntos donde el fondo cruza
-# las puertas de banda ancha en un sitio de 21,7 mag naturales.
+LOCAL = ZoneInfo(NERPIO.timezone)
+
+# Fraccion iluminada de la Luna por debajo de la cual no se la nombra.
 MOON_LOW = 0.25
+# "Luna fuerte" es la que ha subido el fondo un factor 2,5 (1 mag), y eso se mira en
+# el CIELO. La fase solo decide si no hay dato de cielo: con ella mandando, pasar del
+# 54,9 al 55,0 % cambiaba ocho filas de golpe (Gemini, 28-12-2026).
 MOON_MID = 0.55
-MOON_HIGH = 0.80
+LUNA_FUERTE_MAG = 1.0
+# Con Luna, lo que hay que pasar por encima de la puerta para ir comodo (mag).
+MARGEN_CON_LUNA = 0.6
+# Fondo sin Luna de referencia cuando la noche no trae el suyo.
+CIELO_SIN_LUNA = 21.7
+# Rato sin Luna a partir del cual merece la pena cambiar el plan (h), y fraccion de la
+# noche a partir de la cual la Luna ya no es lo que la define. Son criterio, no medida.
+VENTANA_MIN_H = 1.5
+VENTANA_CASI_TODA = 0.75
+# Bloque seguido que pide un transito corto con su linea base (2 h + 1 h por lado).
+TRANSITO_MIN_H = 4.0
+# Extincion total (mag por masa de aire) desde la que el aire se da por turbio.
+K_TURBIO = 0.25
+K_AIRE_LIMPIO = total_k(0.0, NERPIO.site_elevation)
+ALPHA_FINO = 1.0       # exponente de Angstrom: por encima manda el aerosol fino
 
 # Separacion al disco, en grados.
 MOON_SEP_MIN = 40.0
@@ -65,9 +98,9 @@ MOON_SEP_GOOD = 80.0
 # Altura por debajo de la cual la masa de aire y la dispersion mandan.
 ALT_MIN_BUENA = 30.0
 
-# Margen aire-rocio, en grados.
-DEW_CRITICO = 2.0
-DEW_VIGILAR = 5.0
+# Margen aire-rocio, en grados: los mismos que pinta el panel de sensores.
+DEW_CRITICO = DEW_MARGIN_CRITICAL
+DEW_VIGILAR = DEW_MARGIN_WATCH
 
 # Viento medio, m/s.
 VIENTO_VIGILAR = 5.5
@@ -77,13 +110,13 @@ VIENTO_MALO = 8.3
 # extincion sube por encima de lo que dice un AOD seco (crecimiento
 # higroscopico: el aerosol capta agua, aumenta de tamano y cambia su indice de
 # refraccion). La literatura mide un factor 2,2 en la razon de lidar a RH 92 %,
-# y la ordenacion espectral de la extincion llega a INVERTIRSE cerca del 92-98 %.
-# Aqui se usa como aviso, no como correccion: no medimos el crecimiento.
+# # Aqui se usa como aviso, no como correccion: no medimos el crecimiento.
 RH_HIGROSCOPICA = 80.0
 RH_CRITICA = 92.0
 
 VERDE, AMBAR, ROJO = "verde", "ambar", "rojo"
 LIGHTS = (VERDE, AMBAR, ROJO)
+ORDEN = {VERDE: 0, AMBAR: 1, ROJO: 2}
 
 
 @dataclass
@@ -105,10 +138,24 @@ class Conditions:
     humidity: float | None = None
     dew_margin: float | None = None
     wind: float | None = None
-    # Planetas que pasan de ALT_MIN_BUENA en algun momento de la noche, con su
-    # altura maxima. La familia "Planetas y Luna" no se decide por el fondo de
-    # cielo sino por si hay algo que apuntar y por el seeing.
-    planets_up: tuple[tuple[str, float], ...] = ()
+    # Planetas que pasan de ALT_MIN_BUENA con el Sol ya bajo, con su altura maxima
+    # y, si se sabe, a que hora. La familia "Planetas y Luna" no se decide por el
+    # fondo de cielo sino por si hay algo que apuntar y por el seeing.
+    planets_up: tuple[tuple, ...] = ()
+    # El color del aerosol: < 1 polvo, > 1 humo o bruma fina (`extinction.py`).
+    angstrom: float | None = None
+    # La noche partida por la Luna. Solo se rellena si la noche tiene de las dos
+    # cosas; con Luna toda la noche o ninguna basta `sky_mag`.
+    moonless: tuple[dt.datetime, dt.datetime] | None = None
+    moonless_hours: float = 0.0
+    moonless_usable: float | None = None
+    sky_dark: float | None = None
+    sky_moon: float | None = None
+    # El bloque seguido mas largo con mas probabilidad de abrir que de no abrir.
+    # `open_probability` es la mejor ventana de DOS horas y no sirve para saber si
+    # cabe un transito: 2 h despejadas y 9 cubiertas daban "cielo estable".
+    clear_run_hours: float | None = None
+    clear_run: tuple[dt.datetime, dt.datetime] | None = None
 
     @property
     def luna_pct(self) -> int:
@@ -119,8 +166,71 @@ class Conditions:
         """La Luna molesta de verdad solo si esta ARRIBA y da luz."""
         return self.moon_up and self.moon_illumination >= MOON_LOW
 
+    @property
+    def luna_fuerte(self) -> bool:
+        """La que obliga a cambiar de plan, medida en el fondo de cielo."""
+        if not self.luna_manda:
+            return False
+        if self.sky_mag is None:
+            return self.moon_illumination >= MOON_MID
+        return self.sky_mag <= self.cielo_ref - LUNA_FUERTE_MAG
+
+    @property
+    def cielo_ref(self) -> float:
+        return self.sky_dark if self.sky_dark is not None else CIELO_SIN_LUNA
+
+    @property
+    def polvo(self) -> bool:
+        """Turbio por polvo, salte o no la alerta de calima: con 0,14 de AOD, casi todo
+        sahariano, la alerta calla (umbral 0,15) y se culpaba a un humo que no habia."""
+        return self.dust_alert or (self.k_total is not None and self.k_total > K_TURBIO
+                                   and self.angstrom is not None
+                                   and self.angstrom < ALPHA_FINO)
+
+    @property
+    def humo(self) -> bool:
+        """Aire turbio sin polvo: el aerosol fino, que si castiga el azul."""
+        return (not self.polvo and self.k_total is not None
+                and self.k_total > K_TURBIO)
+
+    @property
+    def turbio(self) -> bool:
+        return self.polvo or self.humo
+
+    @property
+    def lechoso(self) -> bool:
+        """Humedad casi saturada: el aerosol capta agua, crece y dispersa mas. Al 80 % ya
+        crece, pero con el poco aerosol de Nerpio no cambia el plan de nadie."""
+        return self.humidity is not None and self.humidity >= RH_CRITICA
+
+    @property
+    def horas_claras(self) -> float:
+        """Horas seguidas probablemente despejadas DENTRO del tramo del que se habla."""
+        if self.clear_run is not None:
+            return (self.clear_run[1] - self.clear_run[0]).total_seconds() / 3600
+        # Sin tramo: o no se sabe, o el claro de la noche cae entero fuera de este.
+        return self.dark_hours if self.clear_run_hours is None or self.moon_up else 0.0
+
+    def con_luna(self) -> "Conditions":
+        return replace(self, moonless=None, sky_mag=self.sky_moon)
+
+    def sin_luna(self) -> "Conditions":
+        # `clear_run_hours` se queda como esta: dice si la noche tiene huecos de NUBES, y
+        # recortado hacia pasar por nublada una noche de verano limpia (2,8 h sin Luna).
+        claro = self.clear_run
+        if claro is not None and self.moonless is not None:
+            desde, hasta = max(claro[0], self.moonless[0]), min(claro[1], self.moonless[1])
+            claro = (desde, hasta) if hasta > desde else None
+        return replace(self, moonless=None, moon_up=False, sky_mag=self.sky_dark,
+                       dark_hours=self.moonless_hours, clear_run=claro)
+
     def cielo(self, decimales: int = 1) -> str:
         return f"{self.sky_mag:.{decimales}f}" if self.sky_mag is not None else "?"
+
+    def cielo_contra(self, gate: float) -> str:
+        """El fondo, con el decimal que haga falta para que se vea que no llega: con uno,
+        20,85 contra 20,9 salia "pide 20.9 y hay 20.9"."""
+        return self.cielo(2 if self.cielo() == f"{gate:.1f}" else 1)
 
     def aod_txt(self) -> str:
         return f"{self.aod:.3f}" if self.aod is not None else "?"
@@ -134,6 +244,92 @@ def _peor(*luces: str) -> str:
         if luz in luces:
             return luz
     return VERDE
+
+
+def _con_filtro(sky_mag: float, filtro: str) -> float:
+    """El fondo que ve un filtro de banda estrecha, igual que lo cuenta
+    `targets.evaluate_night`: el filtro recorta TODO lo que cae fuera de su banda."""
+    return sky_mag - 2.5 * math.log10(NARROWBAND_FILTERS[filtro])
+
+
+def _veces_mas_tiempo(c: Conditions, sky_mag: float) -> str:
+    """Cuantas veces mas exposicion pide este fondo que un cielo sin Luna para la misma
+    senal/ruido. Con el fondo mandando, el tiempo va como el fondo: 10^(0,4 dm)."""
+    veces = 10 ** (0.4 * max(0.0, c.cielo_ref - sky_mag))
+    return f"{veces:.1f}" if veces < 3 else f"{veces:.0f}"
+
+
+def _perdida(c: Conditions, masas: float) -> str:
+    """% de luz que se queda EL AEROSOL a esa masa de aire. La extincion total incluye el
+    aire limpio (k = 0,13 a 1650 m), que esta todas las noches: contarlo como polvo daba
+    un 21 % donde el polvo quita un 11."""
+    if c.k_total is None:
+        return "?"
+    aerosol = max(0.0, c.k_total - K_AIRE_LIMPIO)
+    return f"{100 * (1 - 10 ** (-0.4 * aerosol * masas)):.0f}"
+
+
+def _hora(momento: dt.datetime) -> str:
+    return momento.astimezone(LOCAL).strftime("%H:%M")
+
+
+def _tramo(c: Conditions, en: bool = False) -> str:
+    desde, hasta = c.moonless
+    return (f"{_hora(desde)} to {_hora(hasta)}" if en else
+            f"{_hora(desde)} a {_hora(hasta)}")
+
+
+def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False) -> dict:
+    """La misma regla, aplicada por separado a las horas con Luna y sin ella.
+
+    Hasta el 28-12-2026 toda la noche se juzgaba con UN fondo (la mediana) y la fase.
+    Esa noche la Luna (69 %) salia a las 23:21: habia 3,8 h a 21,75 mag/arcsec² y el
+    semaforo ponia en rojo la luminancia y el OIII y decia "o Luna nueva, o nada". Y a
+    la siguiente, con casi la misma Luna, la mediana caia del otro lado y las galaxias
+    pasaban a "condiciones de sobra" con la mitad de la noche perdida.
+    """
+    if c.moonless is None:
+        return regla(c)
+    con, sin = regla(c.con_luna()), regla(c.sin_luna())
+    casi_toda = c.dark_hours and c.moonless_hours >= VENTANA_CASI_TODA * c.dark_hours
+    if c.moonless_hours < VENTANA_MIN_H:
+        return con
+    if (mejor_con_luna and con["luz"] == VERDE and not casi_toda and not c.turbio
+            and c.con_luna().luna_fuerte):
+        tramo, tramo_en = _tramo(c), _tramo(c, True)
+        return {**con, "resumen": "para las horas con Luna",
+                "detalle": f"Sin Luna de {tramo}: esas horas valen más en banda ancha "
+                           f"y en OIII. El resto de la noche, esto. {con['detalle']}",
+                "resumen_en": "for the moonlit hours",
+                "detalle_en": f"No Moon from {tramo_en}: those hours are worth more on "
+                              f"broadband and OIII. The rest of the night, this. "
+                              f"{con['detalle_en']}"}
+    if sin["luz"] == con["luz"]:
+        # Misma luz: que hable la parte larga de la noche.
+        return sin if c.dark_hours and c.moonless_hours > c.dark_hours / 2 else con
+    if ORDEN[sin["luz"]] > ORDEN[con["luz"]]:
+        return sin if casi_toda else con
+    nubes = c.moonless_usable is not None and c.moonless_usable < 0.5
+    luz = sin["luz"] if casi_toda and not nubes else AMBAR
+    tramo, tramo_en = _tramo(c), _tramo(c, True)
+    aviso = aviso_en = ""
+    if nubes:
+        pct = f"{c.moonless_usable * 100:.0f}"
+        aviso = (f" Ojo: en ese rato la probabilidad de cielo utilizable es solo del "
+                 f"{pct} %.")
+        aviso_en = f" Careful: the chance of usable sky in that spell is only {pct} %."
+    luego, luego_en = ((con["resumen"] + ".", con["resumen_en"] + ".")
+                       if con["luz"] == ROJO else (con["detalle"], con["detalle_en"]))
+    return {**con, "luz": luz,
+            "ventana_sin_luna": ("solo" if con["luz"] == ROJO or con["clave"] == "oiii"
+                                 else "mejor"),
+            "resumen": f"sin Luna, de {tramo}",
+            "detalle": f"SIN LUNA, de {tramo} ({c.moonless_hours:.1f} h, hora de "
+                       f"Nerpio): {sin['detalle']}{aviso} CON LUNA: {luego}",
+            "resumen_en": f"Moon-free, {tramo_en}",
+            "detalle_en": f"WITHOUT THE MOON, {tramo_en} ({c.moonless_hours:.1f} h, "
+                          f"Nerpio time): {sin['detalle_en']}{aviso_en} WITH THE MOON: "
+                          f"{luego_en}"}
 
 
 # La etiqueta depende SOLO de la clave, asi que vive en una tabla y no repetida
@@ -155,6 +351,9 @@ ETIQUETAS_EN = {
     "rocio": "Dew", "viento": "Wind", "nubes": "Cloud",
     "noche_corta": "Short night",
 }
+
+PLANETAS_EN = {"Júpiter": "Jupiter", "Marte": "Mars", "Saturno": "Saturn",
+               "Mercurio": "Mercury"}
 
 # El tercil del seeing es un valor INTERNO y esta en castellano. Se colaba tal
 # cual en la prosa inglesa -- "seeing desfavorable" -- porque "favorable" se
@@ -193,338 +392,362 @@ def _banda_ancha(c: Conditions, clave: str, etiqueta: str, gate: float) -> dict:
     """RGB y luminancia comparten fisica: el fondo se los come."""
     fondo = c.sky_mag
     if c.luna_manda and fondo is not None and fondo < gate:
+        veces = _veces_mas_tiempo(c, fondo)
         return _fila(clave, etiqueta, ROJO,
                      f"la Luna al {c.luna_pct} % lo tapa",
-                     f"""El fondo de cielo se queda en {c.cielo()} mag/arcsec², por
-                     debajo de los {gate:.1f} que esta técnica necesita. Apilar no
-                     lo arregla: apilar baja el ruido, no el fondo. Y si aun así
-                     sales, mantente a más de {MOON_SEP_MIN:.0f}° del disco — por
-                     debajo de eso el halo domina el encuadre entero.""",
+                     f"""El fondo de cielo se queda en {c.cielo_contra(gate)} mag/arcsec², por
+                     debajo de los {gate:.1f} que esta técnica necesita. Para igualar
+                     una hora sin Luna harían falta unas {veces}, y el gradiente que
+                     deja la Luna no se va apilando. Si aun así sales, objetos
+                     brillantes y a más de {MOON_SEP_MIN:.0f}° del disco.""",
                      en_resumen=f"the Moon at {c.luna_pct} % swamps it",
-                     en_detalle=f"""Sky background sits at {c.cielo()} mag/arcsec²,
-                     below the {gate:.1f} this technique needs. Stacking will not fix
-                     it: stacking lowers the noise, not the background. And if you go
-                     out anyway, stay more than {MOON_SEP_MIN:.0f}° from the disc —
-                     closer than that the halo dominates the whole frame.""")
-    if (c.luna_manda and c.moon_illumination >= MOON_MID
-            and c.humidity is not None and c.humidity >= RH_HIGROSCOPICA):
-        return _fila(clave, etiqueta, ROJO, "Luna y humedad se suman",
-                     f"""Con la Luna al {c.luna_pct} % y {c.humidity:.0f} % de
-                     humedad, el halo es peor de lo que dice el modelo: el aerosol
-                     hidratado dispersa más (Mie), así que la misma Luna ensucia
-                     más cielo. Sube la separación mínima al objeto por encima de
-                     los {MOON_SEP_MIN:.0f}° habituales y cuenta con un gradiente
-                     de fondo fuerte en el encuadre.""",
-                     en_resumen="Moon and humidity compound",
-                     en_detalle=f"""With the Moon at {c.luna_pct} % and
-                     {c.humidity:.0f} % humidity the halo is worse than the model
-                     says: hydrated aerosol scatters more (Mie), so the same Moon
-                     dirties more sky. Push the minimum separation to your target
-                     beyond the usual {MOON_SEP_MIN:.0f}° and expect a strong
-                     background gradient across the frame.""")
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
+                     en_detalle=f"""Sky background sits at {c.cielo_contra(gate)} mag/arcsec²,
+                     below the {gate:.1f} this technique needs. Matching one Moon-free
+                     hour would take about {veces}, and the gradient the Moon leaves
+                     does not stack away. If you go out anyway, bright targets more than
+                     {MOON_SEP_MIN:.0f}° from the disc.""")
+    if c.polvo:
+        return _fila(clave, etiqueta, AMBAR, "calima: solo lo brillante",
+                     f"""Con k={c.k_txt()} el polvo te quita un {_perdida(c, 1)} % de la luz
+                     en el cenit y un {_perdida(c, 2)} % a 30°. El sahariano es casi neutro
+                     (quita parecido en azul y en rojo): el daño está en el contraste, no en
+                     el color. Objetos brillantes y
+                     altos{', y lejos de la Luna' if c.luna_manda else ''}.""",
+                     en_resumen="dust: bright targets only",
+                     en_detalle=f"""At k={c.k_txt()} dust takes {_perdida(c, 1)} % of the
+                     light at the zenith and {_perdida(c, 2)} % at 30°. Saharan dust is
+                     nearly neutral (it takes about as much blue as red): the damage is
+                     in contrast, not colour. Bright targets, high
+                     up{', and far from the Moon' if c.luna_manda else ''}.""")
+    if c.humo and clave == "luminancia":
+        return _fila(clave, etiqueta, AMBAR, "menos contraste",
+                     f"""Con k={c.k_txt()} y aerosol fino (humo o bruma) se va un
+                     {_perdida(c, 1)} % de la luz en el cenit y un {_perdida(c, 2)} % a 30°, y
+                     más en la parte azul de la banda. Objetos brillantes y altos; lo débil
+                     necesita una noche limpia.""",
+                     en_resumen="less contrast",
+                     en_detalle=f"""At k={c.k_txt()} with fine aerosol (smoke or haze) you lose
+                     {_perdida(c, 1)} % of the light at the zenith and {_perdida(c, 2)} % at
+                     30°, more in the blue part of the band. Bright targets, high up; faint
+                     ones need a clean night.""")
+    if c.humo:
+        return _fila(clave, etiqueta, AMBAR, "el azul pierde más",
+                     f"""Con k={c.k_txt()} y aerosol fino (humo o bruma, no polvo), el azul
+                     pierde más que el rojo. Tira el canal azul con el objeto en lo más
+                     alto y calibra el color de esta noche por separado antes de
+                     mezclarla con otras.""",
+                     en_resumen="blue loses more",
+                     en_detalle=f"""At k={c.k_txt()} with fine aerosol (smoke or haze, not
+                     dust), blue loses more than red. Shoot the blue channel with the
+                     target at its highest, and colour-calibrate this night on its own
+                     before mixing it with others.""")
+    if c.luna_fuerte:
+        veces = _veces_mas_tiempo(c, fondo) if fondo is not None else "?"
         return _fila(clave, etiqueta, AMBAR, "solo objetos brillantes",
-                     f"""Con la Luna al {c.luna_pct} % el color sale en cúmulos y
-                     galaxias brillantes, pero las partes débiles se quedan dentro
-                     del ruido del fondo. El cielo toca su mínimo a unos
-                     {MOON_SEP_GOOD:.0f}° del disco: elige objetos lejos de ella y
-                     no bajes de {MOON_SEP_MIN:.0f}°.""",
+                     f"""Con la Luna al {c.luna_pct} % y el cielo en {c.cielo()}, cada
+                     hora sin Luna cuesta unas {veces} de las de ahora. Vale para cúmulos y
+                     galaxias brillantes; lo débil, otro día. El cielo está más oscuro a
+                     unos {MOON_SEP_GOOD:.0f}° de la Luna: no bajes de
+                     {MOON_SEP_MIN:.0f}°.""",
                      en_resumen="bright targets only",
-                     en_detalle=f"""With the Moon at {c.luna_pct} % colour still works
-                     on bright clusters and galaxies, but the faint parts stay buried
-                     in background noise. The sky reaches its minimum about
-                     {MOON_SEP_GOOD:.0f}° from the disc: pick targets far from it
-                     and never go below {MOON_SEP_MIN:.0f}°.""")
-    if c.dust_alert or (c.k_total is not None and c.k_total > 0.25):
-        return _fila(clave, etiqueta, AMBAR, "la calima te cambia el color",
-                     f"""Con k={c.k_txt()} el aerosol no solo atenúa, tiñe: el azul
-                     pierde más que el rojo. El balance de color que calibres esta
-                     noche no valdrá para otra, así que saca los canales seguidos o
-                     no los mezcles con otras sesiones.""",
-                     en_resumen="dust shifts your colour",
-                     en_detalle=f"""At k={c.k_txt()} the aerosol does not just
-                     attenuate, it tints: blue loses more than red. The colour balance
-                     you calibrate tonight will not hold for another night, so shoot
-                     the channels back to back or do not mix them with other
-                     sessions.""")
-    if c.humidity is not None and c.humidity >= RH_HIGROSCOPICA:
-        return _fila(clave, etiqueta, AMBAR, "la humedad hincha el aerosol",
-                     f"""Cielo despejado no es lo mismo que cielo transparente. Con
-                     {c.humidity:.0f} % de humedad el aerosol capta agua y CRECE, y
-                     la extinción real sube por encima del k={c.k_txt()} que ves
-                     arriba, que sale de un aerosol seco. El efecto se dispara
-                     cerca del 92 %. Da por hecho que pierdes algo más de lo que
-                     dice la previsión, sobre todo en azul.""",
-                     en_resumen="humidity swells the aerosol",
-                     en_detalle=f"""A clear sky is not the same as a transparent sky.
-                     At {c.humidity:.0f} % humidity the aerosol takes up water and
-                     GROWS, and real extinction climbs above the k={c.k_txt()} you see
-                     above, which comes from dry aerosol. The effect runs away near
-                     92 %. Assume you lose a little more than the forecast says,
-                     especially in blue.""")
+                     en_detalle=f"""With the Moon at {c.luna_pct} % and the sky at
+                     {c.cielo()}, each Moon-free hour costs about {veces} of these. Fine
+                     for clusters and bright galaxies; leave the faint stuff for another
+                     day. The sky is darkest about {MOON_SEP_GOOD:.0f}° from the Moon:
+                     never go below {MOON_SEP_MIN:.0f}°.""")
+    if c.luna_manda and fondo is not None and fondo < gate + MARGEN_CON_LUNA:
+        veces = _veces_mas_tiempo(c, fondo)
+        return _fila(clave, etiqueta, AMBAR, "sale, pero sin margen",
+                     f"""El fondo está en {c.cielo()} mag/arcsec² contra los {gate:.1f} que
+                     pide la técnica, con la Luna al {c.luna_pct} %. Cada hora sin Luna cuesta
+                     unas {veces} de estas. Elige objetos brillantes a más de
+                     {MOON_SEP_MIN:.0f}° de la Luna.""",
+                     en_resumen="it works, with no margin",
+                     en_detalle=f"""Background at {c.cielo()} mag/arcsec² against the
+                     {gate:.1f} the technique asks for, with the Moon at {c.luna_pct} %. Each
+                     Moon-free hour costs about {veces} of these. Pick bright targets more
+                     than {MOON_SEP_MIN:.0f}° from the Moon.""")
+    if c.lechoso:
+        return _fila(clave, etiqueta, AMBAR, "despejado, pero lechoso",
+                     f"""Con {c.humidity:.0f} % de humedad el aerosol capta agua y crece:
+                     la transparencia real será algo peor que el k={c.k_txt()} previsto,
+                     sobre todo en azul. Empieza por lo que esté más alto y revisa el
+                     fondo de las primeras tomas antes de comprometer la noche.""",
+                     en_resumen="clear, but milky",
+                     en_detalle=f"""At {c.humidity:.0f} % humidity the aerosol takes up
+                     water and swells: real transparency will be somewhat worse than the
+                     forecast k={c.k_txt()}, mostly in blue. Start with whatever is
+                     highest and check the background of the first subs before committing
+                     the night.""")
     return _fila(clave, etiqueta, VERDE, "adelante",
-                 f"""Fondo en {c.cielo()} mag/arcsec² contra los {gate:.1f} que pide
-                 la técnica, y la Luna no manda ({c.luna_pct} % iluminada{'' if
-                 c.moon_up else ', y bajo el horizonte'}). Es la noche de gastar el
-                 tiempo en lo que necesita fondo oscuro.""",
+                 f"""Fondo en {c.cielo()} mag/arcsec² contra los {gate:.1f} que pide la
+                 técnica{', y la Luna apenas lo toca' if c.luna_manda else ', sin Luna que lo estropee'}. Son las horas de lo débil: galaxias,
+                 reflexión, polvo.""",
                  en_resumen="go ahead",
                  en_detalle=f"""Background at {c.cielo()} mag/arcsec² against the
-                 {gate:.1f} the technique asks for, and the Moon is not in charge
-                 ({c.luna_pct} % illuminated{'' if c.moon_up else
-                 ', and below the horizon'}). This is the night to spend on whatever
-                 needs a dark background.""")
+                 {gate:.1f} the technique asks for{', and the Moon barely touches it' if c.luna_manda else ', with no Moon to spoil it'}. These are
+                 the hours for faint things: galaxies, reflection, dust.""")
 
 
 def _halfa(c: Conditions) -> dict:
-    factor = MOON_FILTER_FACTOR.get("narrowband", 1.0)
-    if c.dust_alert:
+    if c.polvo:
         return _fila("ha", "Hα", AMBAR, "la calima resta, pero pasa",
-                     f"""El Hα es el filtro que mejor atraviesa una noche lechosa:
-                     el aerosol dispersa mucho más en azul. Con AOD {c.aod_txt()}
-                     pierdes contraste, no la sesión.""",
+                     f"""El polvo quita casi lo mismo en rojo que en azul, así que el filtro
+                     no lo esquiva: te quita un {_perdida(c, 1)} % de la luz en el cenit y
+                     un {_perdida(c, 2)} % a 30°. Lo que sí hace es ignorar el cielo
+                     lechoso. Nebulosas brillantes y altas.""",
                      en_resumen="dust costs you, but it gets through",
-                     en_detalle=f"""Hα is the filter that best cuts through a milky
-                     night: aerosol scatters far more in blue. At AOD {c.aod_txt()}
-                     you lose contrast, not the session.""")
-    if c.moon_illumination >= MOON_MID:
+                     en_detalle=f"""Dust takes about as much red as blue, so the filter does
+                     not dodge it: it takes {_perdida(c, 1)} % of the light at the zenith
+                     and {_perdida(c, 2)} % at 30°. What it does do is ignore the milky
+                     sky. Bright nebulae, high up.""")
+    if c.humo:
+        return _fila("ha", "Hα", VERDE, "lo que menos pierde con humo",
+                     f"""Con k={c.k_txt()} y aerosol fino, el rojo atraviesa mejor que el
+                     azul: es el filtro de esta noche, haya Luna o no. Aun así cuenta con
+                     algo menos de señal que en una noche limpia, sobre todo por debajo de
+                     {ALT_MIN_BUENA:.0f}°.""",
+                     en_resumen="what haze costs least",
+                     en_detalle=f"""At k={c.k_txt()} with fine aerosol, red gets through
+                     better than blue: this is tonight's filter, Moon or no Moon. Still
+                     expect somewhat less signal than on a clean night, above all below
+                     {ALT_MIN_BUENA:.0f}°.""")
+    if c.luna_fuerte:
         return _fila("ha", "Hα", VERDE, "la noche es suya",
-                     f"""Con la Luna al {c.luna_pct} % el Hα es justo lo que hay que
-                     sacar: el filtro deja pasar un factor {factor:.2f} de la luz
-                     lunar, así que el fondo que arruina el RGB aquí casi no existe.
-                     Con 3 nm la supresión es aún mayor que con 7; si tu filtro es
-                     ancho, sube el número de tomas y descarta sin pena.""",
+                     f"""Con la Luna al {c.luna_pct} % es lo que mejor aguanta: un filtro de
+                     3 nm deja pasar en torno al {100 * NARROWBAND_FILTERS['Ha 3nm']:.0f} %
+                     del fondo. Con uno de 7 nm o más entra más del doble: aléjate más de
+                     la Luna, a {MOON_SEP_GOOD:.0f}° si puedes.""",
                      en_resumen="the night belongs to it",
-                     en_detalle=f"""With the Moon at {c.luna_pct} % Hα is exactly
-                     what to shoot: the filter passes a factor {factor:.2f} of
-                     moonlight, so the background that ruins RGB barely exists here.
-                     At 3 nm the suppression beats 7 nm by a good margin; if your
-                     filter is wide, take more subs and discard without regret.""")
+                     en_detalle=f"""With the Moon at {c.luna_pct} % nothing holds up better:
+                     a 3 nm filter passes about
+                     {100 * NARROWBAND_FILTERS['Ha 3nm']:.0f} % of the background. At
+                     7 nm or wider more than twice as much gets in: stay further from the
+                     Moon, {MOON_SEP_GOOD:.0f}° if you can.""")
     return _fila("ha", "Hα", VERDE, "bien, pero no lo desperdicies",
-                 f"""El Hα funciona, pero con la Luna al {c.luna_pct} % no estás
-                 aprovechando su ventaja: banda estrecha se puede hacer cualquier
-                 noche con Luna, y lo que NO se puede hacer entonces es banda ancha
-                 profunda. Si el cielo está oscuro, gástalo en eso.""",
+                 f"""Funciona, pero el Hα también sale con Luna, y la banda ancha profunda
+                 y el OIII débil no. Con la Luna al {c.luna_pct} %, dale el cielo oscuro a
+                 ellos salvo que solo tengas nebulosas de Hα en el plan.""",
                  en_resumen="fine, but do not waste it",
-                 en_detalle=f"""Hα works, but with the Moon at {c.luna_pct} % you are
-                 not using its advantage: narrowband can be done on any moonlit
-                 night, and what you CANNOT do then is deep broadband. If the sky is
-                 dark, spend it on that.""")
+                 en_detalle=f"""It works, but Hα also works under the Moon, and deep
+                 broadband and faint OIII do not. With the Moon at {c.luna_pct} %, give
+                 them the dark sky unless Hα nebulae are all you have planned.""")
 
 
 def _oiii(c: Conditions) -> dict:
-    if c.dust_alert:
-        return _fila("oiii", "OIII", ROJO, "la calima se lo come",
-                     f"""El aerosol dispersa mucho más en azul, así que el OIII es el
-                     primero en caer con calima (AOD {c.aod_txt()}, k={c.k_txt()}).
-                     Cambia al Hα y deja el OIII para una noche limpia.""",
-                     en_resumen="dust eats it",
-                     en_detalle=f"""Aerosol scatters far more in blue, so OIII is the
-                     first to fall when there is dust (AOD {c.aod_txt()},
-                     k={c.k_txt()}). Switch to Hα and save OIII for a clean
+    gate = SKY_GATE["narrowband"]
+    filtrado = _con_filtro(c.sky_mag, "OIII") if c.sky_mag is not None else None
+    if c.luna_manda and filtrado is not None and filtrado < gate:
+        return _fila("oiii", "OIII", ROJO, "la Luna le pega más que al Hα",
+                     f"""La luz de la Luna se dispersa más hacia el azul, que es donde está
+                     el OIII. Con el cielo en {c.cielo()}, ni con filtro estrecho baja el
+                     fondo lo bastante para lo débil. Hoy, Hα y SII.""",
+                     en_resumen="the Moon hits it harder than Hα",
+                     en_detalle=f"""Moonlight scatters more towards the blue, where OIII
+                     sits. With the sky at {c.cielo()}, not even a narrow filter brings the
+                     background down enough for faint targets. Today, Hα and SII.""")
+    if c.polvo:
+        return _fila("oiii", "OIII", AMBAR, "solo lo brillante",
+                     f"""El polvo le quita un {_perdida(c, 1)} % de la luz en el cenit y un
+                     {_perdida(c, 2)} % a 30°, y es la línea en la que menos señal sobra.
+                     Planetarias brillantes, sí; envolturas y restos débiles, otra
+                     noche.""",
+                     en_resumen="bright targets only",
+                     en_detalle=f"""Dust takes {_perdida(c, 1)} % of its light at the zenith
+                     and {_perdida(c, 2)} % at 30°, and this is the line with least signal
+                     to spare. Bright planetaries, yes; shells and faint remnants, another
                      night.""")
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
-        return _fila("oiii", "OIII", ROJO, "no hereda el indulto del Hα",
-                     f"""Este es el error típico de la banda estrecha. El OIII cae en
-                     la parte azul del espectro, donde la dispersión Rayleigh va como
-                     λ⁻⁴, así que la Luna le afecta mucho más que al Hα: con
-                     {c.luna_pct} % iluminada el fondo en OIII sube de largo. Si solo
-                     puedes elegir un filtro esta noche, es el Hα.""",
-                     en_resumen="it does not inherit Hα's pardon",
-                     en_detalle=f"""This is the classic narrowband mistake. OIII sits
-                     in the blue part of the spectrum, where Rayleigh scattering goes
-                     as λ⁻⁴, so the Moon hits it far harder than Hα: at
-                     {c.luna_pct} % illumination the OIII background climbs a long
-                     way. If you can only pick one filter tonight, pick Hα.""")
-    if c.humidity is not None and c.humidity >= RH_CRITICA:
-        return _fila("oiii", "OIII", AMBAR, "la humedad le pega en su banda",
-                     f"""Con {c.humidity:.0f} % de humedad el aerosol hidratado
-                     dispersa mucho más, y lo hace sobre todo en azul, que es
-                     justo donde vive el OIII. Cerca del 92 % la extinción llega a
-                     invertir su orden espectral. No es una noche perdida, pero el
-                     contraste que saques hoy no lo vas a poder mezclar con el de
-                     una noche seca.""",
-                     en_resumen="humidity hits it in its own band",
-                     en_detalle=f"""At {c.humidity:.0f} % humidity hydrated aerosol
-                     scatters much more, and it does so mostly in blue, which is
-                     exactly where OIII lives. Near 92 % the extinction can even
-                     invert its spectral ordering. Not a lost night, but the contrast
-                     you get today will not mix with that of a dry night.""")
+    if c.humo:
+        return _fila("oiii", "OIII", AMBAR, "el humo le quita más que al Hα",
+                     f"""Con k={c.k_txt()} y aerosol fino, el azul-verde pierde más que el
+                     rojo. Tíralo con el objeto en lo más alto y deja el Hα para cuando
+                     baje.""",
+                     en_resumen="haze costs it more than Hα",
+                     en_detalle=f"""At k={c.k_txt()} with fine aerosol, blue-green loses more
+                     than red. Shoot it with the target at its highest and keep Hα for when
+                     it sinks.""")
     if c.luna_manda:
-        return _fila("oiii", "OIII", AMBAR, "vigila la separación",
-                     f"""Con la Luna al {c.luna_pct} % el OIII aún trabaja, pero es el
-                     filtro más sensible que tienes: mantén el objeto por encima de
-                     {MOON_SEP_GOOD:.0f}° del disco, que es donde el fondo toca su
-                     mínimo.""",
-                     en_resumen="watch the separation",
-                     en_detalle=f"""With the Moon at {c.luna_pct} % OIII still works,
-                     but it is the most sensitive filter you own: keep the target more
-                     than {MOON_SEP_GOOD:.0f}° from the disc, which is where the
-                     background reaches its minimum.""")
-    return _fila("oiii", "OIII", VERDE, "condiciones suyas",
-                 f"""Sin Luna que dispersar en azul y con k={c.k_txt()}, el OIII da lo
-                 que puede dar. Es la señal más difícil de la banda estrecha:
-                 aprovéchalo en restos de supernova y planetarias.""",
-                 en_resumen="its kind of night",
-                 en_detalle=f"""With no Moon to scatter in blue and k={c.k_txt()},
-                 OIII gives everything it has. It is the hardest signal in narrowband:
-                 spend it on supernova remnants and planetary nebulae.""")
+        return _fila("oiii", "OIII", AMBAR, "lejos de la Luna y brillante",
+                     f"""Con la Luna al {c.luna_pct} % sale con filtro de 3-5 nm y el objeto a
+                     más de 60° de ella (lo mejor, {MOON_SEP_GOOD:.0f}-90°). Con filtros de
+                     7 nm o más, o en señal muy débil, espera a que se ponga.""",
+                     en_resumen="far from the Moon, and bright",
+                     en_detalle=f"""With the Moon at {c.luna_pct} % it works with a 3-5 nm
+                     filter and the target more than 60° from it (best,
+                     {MOON_SEP_GOOD:.0f}-90°). With 7 nm or wider, or on very faint signal,
+                     wait for it to set.""")
+    if c.lechoso:
+        return _fila("oiii", "OIII", AMBAR, "mira antes la transparencia",
+                     f"""Con {c.humidity:.0f} % de humedad el aerosol crece y el azul-verde es
+                     lo que más pierde. Compara el flujo de las estrellas de las primeras
+                     tomas con el de una noche seca antes de seguir.""",
+                     en_resumen="check transparency first",
+                     en_detalle=f"""At {c.humidity:.0f} % humidity the aerosol swells and
+                     blue-green loses most. Compare the star flux of the first subs with
+                     that of a dry night before carrying on.""")
+    return _fila("oiii", "OIII", VERDE, "son sus horas",
+                 f"""Sin Luna que lo estropee{' y con k=' + c.k_txt() if c.k_total is not None else ''}: aquí es donde se gana el
+                 OIII débil. Restos de supernova, envolturas de planetarias, burbujas de
+                 Wolf-Rayet.""",
+                 en_resumen="these are its hours",
+                 en_detalle=f"""No Moon to spoil it{' and k=' + c.k_txt() if c.k_total is not None else ''}: this is where faint
+                 OIII is won. Supernova remnants, planetary shells, Wolf-Rayet
+                 bubbles.""")
 
 
 def _sii(c: Conditions) -> dict:
-    if c.dust_alert:
-        return _fila("sii", "SII", AMBAR, "aguanta la calima",
-                     """El SII está aún más al rojo que el Hα, así que la calima le
-                     afecta menos que a nadie. Lo que le sobra de robustez le falta
-                     de señal: es la línea más débil de las tres y necesita bastante
-                     más integración.""",
-                     en_resumen="it shrugs off dust",
-                     en_detalle="""SII sits even further into the red than Hα, so
-                     dust affects it less than anything else. What it gains in
-                     robustness it lacks in signal: it is the faintest of the three
-                     lines and needs considerably more integration.""")
-    if c.moon_illumination >= MOON_MID:
-        return _fila("sii", "SII", VERDE, "aguanta como el Hα",
-                     f"""El SII es tan robusto a la Luna como el Hα y por lo mismo:
-                     está en el rojo. Con {c.luna_pct} % iluminada se saca sin
-                     problema. Cuenta con integrar más que en Hα, porque la línea es
-                     intrínsecamente más débil.""",
-                     en_resumen="as Moon-proof as Hα",
-                     en_detalle=f"""SII is as robust to moonlight as Hα, and for the
-                     same reason: it is in the red. At {c.luna_pct} % illumination it
-                     comes out without trouble. Plan to integrate longer than for Hα,
-                     because the line is intrinsically fainter.""")
-    return _fila("sii", "SII", VERDE, "adelante",
-                 """Sin Luna, el SII no gana nada especial respecto a otras noches: si
-                 la paleta que buscas lo necesita, adelante, pero el cielo oscuro
-                 rinde más en banda ancha profunda.""",
-                 en_resumen="go ahead",
-                 en_detalle="""With no Moon, SII gains nothing special over any other
-                 night: if the palette you are after needs it, go ahead, but a dark
-                 sky pays off more in deep broadband.""")
+    if c.polvo:
+        return _fila("sii", "SII", AMBAR, "poca señal y menos luz",
+                     f"""Es la línea más débil de las tres y el polvo le quita lo mismo que a
+                     las otras: un {_perdida(c, 1)} % en el cenit. Si hay que elegir, saca
+                     Hα.""",
+                     en_resumen="little signal, less light",
+                     en_detalle=f"""It is the faintest of the three lines and dust takes as
+                     much from it as from the others: {_perdida(c, 1)} % at the zenith. If
+                     you must choose, shoot Hα.""")
+    if c.humo:
+        return _fila("sii", "SII", VERDE, "el rojo esquiva parte del humo",
+                     f"""Con k={c.k_txt()} y aerosol fino, el rojo pierde menos que el azul.
+                     La línea suele ser bastante más débil que el Hα: cuenta con el doble de
+                     tiempo o más.""",
+                     en_resumen="red dodges part of the haze",
+                     en_detalle=f"""At k={c.k_txt()} with fine aerosol, red loses less than
+                     blue. The line is usually much fainter than Hα: plan on twice the time
+                     or more.""")
+    if c.luna_fuerte:
+        return _fila("sii", "SII", VERDE, "aguanta casi como el Hα",
+                     f"""Está en el rojo, así que la Luna al {c.luna_pct} % le molesta poco.
+                     La línea suele ser bastante más débil que el Hα: cuenta con el doble de
+                     tiempo o más.""",
+                     en_resumen="nearly as Moon-proof as Hα",
+                     en_detalle=f"""It is in the red, so the Moon at {c.luna_pct} % bothers it
+                     little. The line is usually much fainter than Hα: plan on twice the
+                     time or more.""")
+    return _fila("sii", "SII", VERDE, "bien, pero puede esperar",
+                 f"""Sale sin problema, pero también sale con Luna. Con el cielo en
+                 {c.cielo()}, la banda ancha y el OIII aprovechan más estas horas.""",
+                 en_resumen="fine, but it can wait",
+                 en_detalle=f"""It works without trouble, but it also works under the Moon.
+                 With the sky at {c.cielo()}, broadband and OIII make better use of these
+                 hours.""")
 
 
 def _dual(c: Conditions) -> dict:
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
-        return _fila("dual", "Dual-band", AMBAR, "medio filtro a ciegas",
-                     f"""Un dual Hα+OIII con la Luna al {c.luna_pct} % te da un canal
-                     bueno y otro ruidoso: el Hα aguanta y el OIII no. Si el objeto
-                     vive del OIII — restos de supernova, planetarias grandes — la
-                     toma va a salir desequilibrada y lo verás al combinar. En
-                     emisión pura de Hα no lo notarás.""",
-                     en_resumen="half the filter is flying blind",
-                     en_detalle=f"""An Hα+OIII dual with the Moon at {c.luna_pct} %
-                     gives you one good channel and one noisy one: Hα holds up and
-                     OIII does not. If your target lives on OIII — supernova
-                     remnants, large planetaries — the exposure will come out
-                     unbalanced and you will see it when you combine. On pure Hα
-                     emission you will not notice.""")
-    if c.dust_alert:
-        return _fila("dual", "Dual-band", AMBAR, "el canal azul sufre",
-                     """Con calima el canal OIII pierde y el Hα no: el mismo
-                     desequilibrio que con Luna, por otra causa.""",
-                     en_resumen="the blue channel suffers",
-                     en_detalle="""With dust the OIII channel loses and Hα does not:
-                     the same imbalance as with the Moon, from another cause.""")
+    """Vale lo que valga su canal mas flojo, que es el OIII."""
+    if c.luna_fuerte:
+        return _fila("dual", "Dual-band", AMBAR, "el Hα sí, el OIII a medias",
+                     f"""Con la Luna al {c.luna_pct} % el canal Hα aguanta y el OIII sale
+                     ruidoso. Para nebulosas de Hα sirve igual. Si el objeto vive del OIII,
+                     como un resto de supernova, guárdalo para horas sin Luna.""",
+                     en_resumen="Hα yes, OIII half-way",
+                     en_detalle=f"""With the Moon at {c.luna_pct} % the Hα channel holds up and
+                     OIII comes out noisy. For Hα nebulae it works just as well. If the
+                     target lives on OIII, like a supernova remnant, keep it for Moon-free
+                     hours.""")
+    if c.polvo:
+        return _fila("dual", "Dual-band", AMBAR, "los dos canales pierden",
+                     f"""El polvo les quita parecido: un {_perdida(c, 1)} % en el cenit. El OIII
+                     lo nota más porque parte de menos señal. Nebulosas brillantes y
+                     altas.""",
+                     en_resumen="both channels lose",
+                     en_detalle=f"""Dust takes about the same from both: {_perdida(c, 1)} % at
+                     the zenith. OIII feels it more because it starts with less signal.
+                     Bright nebulae, high up.""")
+    if c.humo:
+        return _fila("dual", "Dual-band", AMBAR, "el Hα sí, el OIII pierde",
+                     f"""Con k={c.k_txt()} y aerosol fino, el canal OIII pierde más que el Hα.
+                     Nebulosas de Hα, sí; restos de supernova y planetarias, solo en lo más
+                     alto.""",
+                     en_resumen="Hα yes, OIII loses",
+                     en_detalle=f"""At k={c.k_txt()} with fine aerosol, the OIII channel loses
+                     more than Hα. Hα nebulae, yes; supernova remnants and planetaries, only
+                     at their highest.""")
+    oiii = _oiii(c)
+    if oiii["luz"] != VERDE:
+        return _fila("dual", "Dual-band", AMBAR, "el Hα sí, el OIII a medias",
+                     f"""El canal Hα va bien. El OIII, {oiii['resumen']}: para restos de
+                     supernova y planetarias grandes espera a una noche limpia y sin
+                     Luna.""",
+                     en_resumen="Hα yes, OIII half-way",
+                     en_detalle=f"""The Hα channel is fine. OIII, {oiii['resumen_en']}: for
+                     supernova remnants and large planetaries wait for a clean, Moon-free
+                     night.""")
     return _fila("dual", "Dual-band", VERDE, "los dos canales trabajan",
-                 """Sin Luna alta ni calima, los dos canales del dual rinden a la vez,
-                 que es la única situación en la que el filtro hace lo que
-                 promete.""",
+                 f"""Con el cielo en {c.cielo()} rinden a la vez el Hα y el OIII. Con cámara
+                 color es el mejor momento para restos de supernova y planetarias
+                 grandes.""",
                  en_resumen="both channels are working",
-                 en_detalle="""With no high Moon and no dust, both channels of the dual
-                 deliver at once, which is the only situation in which the filter does
-                 what it promises.""")
+                 en_detalle=f"""With the sky at {c.cielo()} Hα and OIII both deliver. With a
+                 colour camera this is the best time for supernova remnants and large
+                 planetaries.""")
 
 
 def _infrarrojo(c: Conditions) -> dict:
-    """El IR cercano: lo que atraviesa lo que los demas no.
-
-    La dispersion Rayleigh va como lambda^-4 y la de Mie del aerosol cae
-    tambien con la longitud de onda, asi que a 700-1000 nm tanto la luz lunar
-    como la calima molestan MUCHO menos que en visible -- es el mismo argumento
-    que hace al Halfa robusto, llevado mas lejos. Ademas el seeing mejora con
-    lambda^(1/5): una noche mediocre en visible es algo mejor en IR.
-
-    Lo que cuesta: casi ninguna camara color sirve (el filtro de bloqueo IR va
-    de serie y hay que quitarlo), el foco se desplaza respecto al visible en
-    casi cualquier optica que no sea apocromatica de verdad, y el objeto tiene
-    que EMITIR ahi -- polvo, gigantes rojas, nebulosas de reflexion -- porque
-    en IR no hay lineas de emision que valgan.
+    """Filtro paso-IR (desde ~700 nm) con una camara CMOS normal, que es lo que hay en
+    AstroCamp. Hasta el 28-12-2026 hablaba de las bandas J, H y K, que un sensor de
+    silicio no ve (corta en ~1000 nm), y recomendaba nebulosas de reflexion, que son
+    AZULES. Y con calima salia en verde: el polvo es casi neutro y no lo atraviesa.
     """
-    if c.dust_alert:
-        return _fila("ir", "Infrarrojo", VERDE, "es lo que mejor atraviesa",
-                     f"""Con calima (AOD {c.aod_txt()}, k={c.k_txt()}) el IR es la
-                     banda que menos pierde: la dispersion cae con la longitud de
-                     onda, asi que donde el OIII se ahoga el IR pasa. Si tienes
-                     camara sin filtro de bloqueo, esta es su noche. Cuenta con
-                     reenfocar: el punto focal del IR no es el del visible.""",
-                     en_resumen="it cuts through better than anything",
-                     en_detalle=f"""With dust (AOD {c.aod_txt()}, k={c.k_txt()}) the
-                     near infrared is the band that loses least: scattering falls with
-                     wavelength, so where OIII drowns, IR gets through. If you have a
-                     camera with the blocking filter removed, this is its night. Plan
-                     to refocus: the IR focal point is not the visible one.""")
-    if c.humidity is not None and c.humidity >= RH_CRITICA:
-        return _fila("ir", "Infrarrojo", AMBAR, "la banda J es la que sufre",
-                     f"""El IR aguanta la humedad mejor que el visible, pero no
-                     todo por igual: con vapor de agua alto la banda J pierde
-                     bastante -- en la literatura, hasta un 21 % de transmisión
-                     entre 1 y 10 mm de agua precipitable -- mientras H y K se
-                     mueven menos del 5 %. Con {c.humidity:.0f} % de humedad
-                     relativa en superficie, prioriza H o K si tu filtro llega, y
-                     no compares fotometría de J entre noches. AVISO: el agua
-                     precipitable NO se prevé aquí todavía; la humedad de
-                     superficie es un indicio, no la medida.""",
-                     en_resumen="the J band is the one that suffers",
-                     en_detalle=f"""IR handles humidity better than the visible, but
-                     not uniformly: with high water vapour the J band loses a fair
-                     amount — in the literature, up to 21 % of transmission between 1
-                     and 10 mm of precipitable water — while H and K move by less
-                     than 5 %. At {c.humidity:.0f} % surface relative humidity,
-                     favour H or K if your filter reaches, and do not compare J
-                     photometry across nights. WARNING: precipitable water is NOT
-                     forecast here yet; surface humidity is a hint, not the
-                     measurement.""")
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
-        return _fila("ir", "Infrarrojo", VERDE, "la Luna le molesta poco",
-                     f"""Mismo argumento que hace robusto al Halfa, llevado mas
-                     lejos: a {c.luna_pct} % de Luna, el fondo en IR sube mucho
-                     menos que en visible porque el Rayleigh va como lambda^-4. Y
-                     el seeing mejora con lambda^(1/5), asi que ademas resuelve algo
-                     mejor. Pide objeto que EMITA ahi -- polvo, gigantes rojas,
-                     reflexion -- y camara sin filtro de bloqueo IR.""",
-                     en_resumen="the Moon barely bothers it",
-                     en_detalle=f"""The same argument that makes Hα robust, taken
-                     further: at {c.luna_pct} % Moon the IR background rises far less
-                     than the visible one, because Rayleigh goes as lambda^-4. And
-                     seeing improves as lambda^(1/5), so it also resolves a little
-                     better. It needs a target that EMITS there — dust, red giants,
-                     reflection — and a camera with no IR blocking filter.""")
+    if c.polvo:
+        return _fila("ir", "Infrarrojo", AMBAR, "tampoco esquiva el polvo",
+                     f"""El humo deja pasar el IR; el polvo sahariano, no mucho mejor que el
+                     visible, porque su grano es grande. Con k={c.k_txt()} no compensa la
+                     sensibilidad que pierde la cámara por encima de 700 nm.""",
+                     en_resumen="it does not dodge dust either",
+                     en_detalle=f"""Smoke lets IR through; Saharan dust, not much better than
+                     visible light, because its grains are large. At k={c.k_txt()} it does
+                     not make up for the sensitivity the camera loses beyond 700 nm.""")
+    if c.luna_fuerte:
+        return _fila("ir", "Infrarrojo", VERDE, "luminancia para galaxias con Luna",
+                     f"""Con la Luna al {c.luna_pct} %, un filtro paso-IR (desde unos 700 nm)
+                     deja fuera la mayor parte de la luz lunar dispersada, y las estrellas
+                     salen algo más finas. Úsalo como luminancia en galaxias y cúmulos. No
+                     en nebulosas de reflexión, que son azules. Necesita cámara mono o sin
+                     filtro de bloqueo IR, y reenfocar.""",
+                     en_resumen="luminance for galaxies under the Moon",
+                     en_detalle=f"""With the Moon at {c.luna_pct} %, an IR-pass filter (from
+                     about 700 nm) keeps out most of the scattered moonlight, and stars come
+                     out slightly tighter. Use it as luminance on galaxies and clusters. Not
+                     on reflection nebulae, which are blue. It needs a mono camera or one
+                     with no IR blocking filter, and refocusing.""")
     if c.seeing_tercile == "desfavorable":
         alto = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "?"
         return _fila("ir", "Infrarrojo", AMBAR, "salva algo del seeing",
-                     f"""Con seeing {c.seeing_tercile} (hasta {alto}) el IR resuelve
-                     algo mejor, porque el seeing escala como lambda^(1/5). Es una
-                     mejora real pero pequena: no convierte una noche mala en buena,
-                     la deja algo menos mala.""",
+                     f"""Con seeing de hasta {alto}, a 800 nm las estrellas salen en torno a
+                     un 10 % más finas que en verde. Ayuda en planetas y en núcleos de
+                     galaxia; no convierte una noche mala en buena.""",
                      en_resumen="it salvages some of the seeing",
-                     en_detalle=f"""With poor seeing (up to {alto}) the IR resolves
-                     somewhat better, because seeing scales as lambda^(1/5). It is a
-                     real improvement but a small one: it does not turn a bad night
-                     into a good one, it makes it slightly less bad.""")
-    return _fila("ir", "Infrarrojo", AMBAR, "sin ventaja esta noche",
-                 f"""El IR gana cuando hay algo que atravesar -- Luna, calima, mal
-                 seeing -- y esta noche no lo hay: cielo en {c.cielo()} y seeing
-                 {c.seeing_tercile or 'sin dato'}. Con el cielo asi, la banda ancha
-                 normal recoge mucha mas senal por hora.""",
-                 en_resumen="no advantage tonight",
-                 en_detalle=f"""IR wins when there is something to cut through —
-                 Moon, dust, bad seeing — and tonight there is none: sky at
-                 {c.cielo()} and seeing {_tercil_en(c.seeing_tercile)}. With the sky
-                 like this, ordinary broadband collects far more signal per hour.""")
+                     en_detalle=f"""With seeing up to {alto}, stars at 800 nm come out about
+                     10 % tighter than in green. It helps on planets and galaxy cores; it
+                     does not turn a bad night into a good one.""")
+    return _fila("ir", "Infrarrojo", AMBAR, "sin ventaja",
+                 f"""El IR gana con Luna o con mal seeing. Con el cielo en {c.cielo()} y seeing
+                 {c.seeing_tercile or 'sin dato'}, la luminancia normal recoge bastante más
+                 señal por hora.""",
+                 en_resumen="no advantage",
+                 en_detalle=f"""IR wins under the Moon or in bad seeing. With the sky at
+                 {c.cielo()} and seeing {_tercil_en(c.seeing_tercile)}, ordinary luminance
+                 collects considerably more signal per hour.""")
+
+
+def _luna_de_objetivo(c: Conditions) -> bool:
+    """La Luna como objetivo: arriba de noche y con algo de terminador que mirar."""
+    return bool(c.moon_up and c.moon_altitude_max is not None
+                and c.moon_altitude_max > ALT_MIN_BUENA
+                and c.moon_illumination >= 0.05)
 
 
 def _planetaria(c: Conditions) -> dict:
     alto = f"{c.seeing_range[1]:.1f}" if c.seeing_range else "?"
+    if (c.moon_altitude_max is not None and not c.planets_up
+            and not _luna_de_objetivo(c)):
+        return _fila("planetaria", "Planetaria y lunar", ROJO, "no hay a qué apuntar",
+                     f"""Ni un planeta ni la Luna pasan de {ALT_MIN_BUENA:.0f}° esta noche.
+                     Si el seeing acompaña, gástalo en planetarias pequeñas y globulares.""",
+                     en_resumen="nothing to point at",
+                     en_detalle=f"""No planet clears {ALT_MIN_BUENA:.0f}° tonight and neither
+                     does the Moon. If the seeing cooperates, spend it on small planetary
+                     nebulae and globulars.""")
     if c.seeing_tercile == "desfavorable":
         return _fila("planetaria", "Planetaria y lunar", ROJO, "el seeing no da",
                      f"""Seeing {c.seeing_tercile} (hasta {alto}" en el borde
@@ -557,16 +780,17 @@ def _planetaria(c: Conditions) -> dict:
     if c.seeing_tercile == "favorable":
         return _fila("planetaria", "Planetaria y lunar", VERDE,
                      "gástalo en resolución",
-                     f"""Seeing {c.seeing_tercile} (banda hasta {alto}"): es la noche
-                     de la planetaria, de las planetarias pequeñas y de los pares
-                     cerrados. Que la Luna esté al {c.luna_pct} % no le afecta — son
-                     objetos brillantes y aquí manda la turbulencia, no el fondo.""",
+                     f"""Seeing {c.seeing_tercile} (banda hasta {alto}"): buena
+                     noche para planetas, planetarias pequeñas y pares cerrados, y la
+                     Luna al {c.luna_pct} % no estorba. Es una estimación por el viento en
+                     altura, que no ve la turbulencia pegada al suelo: confírmalo con un
+                     vídeo de prueba antes de cambiar el plan.""",
                      en_resumen="spend it on resolution",
-                     en_detalle=f"""Favourable seeing (band up to {alto}"): this is
-                     the night for planetary imaging, small planetary nebulae and
-                     close pairs. The Moon being at {c.luna_pct} % does not matter —
-                     these are bright targets and here turbulence rules, not the
-                     background.""")
+                     en_detalle=f"""Favourable seeing (band up to {alto}"): a good
+                     night for planets, small planetary nebulae and close pairs, and the
+                     Moon at {c.luna_pct} % is no obstacle. It is an estimate from the
+                     upper-level wind, blind to turbulence near the ground: confirm it with
+                     a test video before changing your plan.""")
     return _fila("planetaria", "Planetaria y lunar", AMBAR, "seeing del montón",
                  f"""Seeing {c.seeing_tercile or 'sin dato'} (banda hasta {alto}"): se
                  puede intentar, pero no es la noche de batir tu mejor imagen. La
@@ -603,9 +827,19 @@ def _fotometria(c: Conditions) -> dict:
                      equally, and differential photometry cannot cancel that: it puts
                      steps and gaps in the light curve. For a continuous series this
                      is not the one.""")
-    if c.dust_alert or (c.k_total is not None and c.k_total > 0.25):
+    if c.clear_run_hours is not None and c.clear_run_hours < 3.0:
+        return _fila("fotometria", "Fotometría", AMBAR, "series cortas",
+                     f"""El claro seguido más largo es de {c.clear_run_hours:.1f} h. Da para
+                     puntos sueltos y series cortas; una nube al borde mete escalones que la
+                     diferencial no cancela, así que tira lo tomado junto a los cierres.""",
+                     en_resumen="short series",
+                     en_detalle=f"""The longest unbroken clear spell is
+                     {c.clear_run_hours:.1f} h. Enough for single points and short series;
+                     cloud at the edges puts in steps that differential photometry cannot
+                     cancel, so drop whatever was taken next to the closures.""")
+    if c.turbio:
         return _fila("fotometria", "Fotometría", AMBAR, "diferencial sí, absoluta no",
-                     f"""Con k={c.k_txt()} la extinción es alta y depende del color:
+                     f"""Con k={c.k_txt()} la extinción es alta y cambia con el color:
                      una comparativa más azul que tu estrella se apaga más al bajar,
                      y eso dibuja una tendencia con la masa de aire que no es de la
                      estrella. Elige comparativas de color parecido y cerca en el
@@ -634,7 +868,7 @@ def _fotometria(c: Conditions) -> dict:
                      photometry copes if the comparison stars are of similar colour;
                      what does not hold is constant extinction, which is what absolute
                      photometry and transformations assume.""")
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
+    if c.luna_fuerte:
         return _fila("fotometria", "Fotometría", AMBAR, "las brillantes sí, las débiles no",
                      f"""La Luna al {c.luna_pct} % no cambia el brillo de la
                      estrella, pero sube el fondo y su ruido: en estrellas brillantes
@@ -667,16 +901,18 @@ def _fotometria(c: Conditions) -> dict:
                      measure low. It is a hint, not a measurement: nothing here
                      forecasts scintillation directly.""")
     return _fila("fotometria", "Fotometría", VERDE, "adelante",
-                 f"""Sin nubes a ratos, sin calima ({'k=' + c.k_txt() if c.k_total
-                 is not None else 'k sin dato'}) y sin Luna que mande
-                 ({c.luna_pct} %). La fotometría no necesita cielo oscuro sino
+                 f"""{_claro(c) + ' Sin' if c.horas_claras < 0.75 * c.dark_hours
+                 else 'Sin nubes a ratos, sin'} calima ({'k=' + c.k_txt() if c.k_total
+                 is not None else 'k sin dato'}) y {'con poca Luna ('
+                 + str(c.luna_pct) + ' %)' if c.moon_up else 'sin Luna'}. La fotometría no necesita cielo oscuro sino
                  estable, y esta noche lo parece. Lo de siempre: comparativas de
                  color parecido, la estrella en los mismos píxeles toda la noche y
                  nada por debajo de {ALT_MIN_BUENA:.0f}°.""",
                  en_resumen="go ahead",
-                 en_detalle=f"""No intermittent cloud, no dust ({'k=' + c.k_txt() if
-                 c.k_total is not None else 'k unknown'}) and no Moon in charge
-                 ({c.luna_pct} %). Photometry does not need a dark sky but a stable
+                 en_detalle=f"""{_claro(c, True) + ' No' if c.horas_claras < 0.75 * c.dark_hours
+                 else 'No intermittent cloud, no'} dust ({'k=' + c.k_txt() if
+                 c.k_total is not None else 'k unknown'}) and {'little Moon ('
+                 + str(c.luna_pct) + ' %)' if c.moon_up else 'no Moon'}. Photometry does not need a dark sky but a stable
                  one, and this looks like it. The usual: comparison stars of similar
                  colour, the star on the same pixels all session long, and nothing
                  below {ALT_MIN_BUENA:.0f}°.""")
@@ -689,83 +925,116 @@ def _familia(c: Conditions, clave, etiqueta, gate_clave, *,
     gate = SKY_GATE[gate_clave]
     fondo = c.sky_mag
     if fondo is not None and c.luna_manda and fondo < gate:
-        return _fila(clave, etiqueta, ROJO, f"pide {gate:.1f} y hay {c.cielo()}",
-                     f"""El cielo se queda en {c.cielo()} mag/arcsec² y esta familia
-                     necesita {gate:.1f} para que la señal salga del fondo. Con la
-                     Luna al {c.luna_pct} % no hay integración que lo compense.
-                     {extra}""",
-                     en_resumen=f"needs {gate:.1f} and there is {c.cielo()}",
-                     en_detalle=f"""The sky sits at {c.cielo()} mag/arcsec² and this
-                     family needs {gate:.1f} for the signal to clear the background.
-                     With the Moon at {c.luna_pct} % no amount of integration makes up
-                     for it. {extra_en}""")
-    if fondo is not None and fondo < gate + 0.6:
+        veces = _veces_mas_tiempo(c, fondo)
+        return _fila(clave, etiqueta, ROJO, f"pide {gate:.1f} y hay {c.cielo_contra(gate)}",
+                     f"""El cielo se queda en {c.cielo_contra(gate)} mag/arcsec² y lo débil de esta
+                     familia necesita {gate:.1f}. Con la Luna al {c.luna_pct} %, igualar
+                     una hora sin Luna costaría unas {veces}. {extra}""",
+                     en_resumen=f"needs {gate:.1f} and there is {c.cielo_contra(gate)}",
+                     en_detalle=f"""The sky sits at {c.cielo_contra(gate)} mag/arcsec² and the faint
+                     part of this family needs {gate:.1f}. With the Moon at {c.luna_pct} %,
+                     matching one Moon-free hour would cost about {veces}. {extra_en}""")
+    if c.turbio:
+        extremo = gate_clave == "extremo_contraste"
+        luz = ROJO if extremo else AMBAR
+        salida = "Déjalo para otra noche." if extremo else "Lo brillante y alto, sí."
+        salida_en = "Leave it for another night." if extremo else "Bright and high, yes."
+        return _fila(clave, etiqueta, luz, "el aerosol se come lo débil",
+                     f"""El cielo da la talla ({c.cielo()}), pero con k={c.k_txt()} el aerosol
+                     quita un {_perdida(c, 1)} % de la luz en el cenit y aplana el contraste
+                     de lo extenso y débil. {salida} {extra}""",
+                     en_resumen="the aerosol eats the faint part",
+                     en_detalle=f"""The sky is dark enough ({c.cielo()}), but at
+                     k={c.k_txt()} the aerosol takes {_perdida(c, 1)} % of the light at the
+                     zenith and flattens the contrast of anything extended and faint.
+                     {salida_en} {extra_en}""")
+    if c.lechoso:
+        return _fila(clave, etiqueta, AMBAR, "transparencia dudosa",
+                     f"""El cielo da la talla ({c.cielo()}), pero con {c.humidity:.0f} % de
+                     humedad lo débil pierde contraste. Empieza por lo brillante y mira el
+                     fondo de las primeras tomas antes de ir a por lo demás. {extra}""",
+                     en_resumen="doubtful transparency",
+                     en_detalle=f"""The sky is dark enough ({c.cielo()}), but at
+                     {c.humidity:.0f} % humidity faint things lose contrast. Start with
+                     something bright and check the background of the first subs before going
+                     for the rest. {extra_en}""")
+    # El margen de 0,6 mag solo tiene sentido con Luna: el cielo natural de Nerpio (21,75)
+    # no llega a la puerta de la IFN (21,3) mas 0,6, y la mejor noche del ano salia "justo
+    # en el limite".
+    if c.luna_fuerte or (fondo is not None and c.luna_manda
+                         and fondo < gate + MARGEN_CON_LUNA):
         return _fila(clave, etiqueta, AMBAR, "justo en el límite",
-                     f"""El cielo está en {c.cielo()} contra los {gate:.1f} de la
-                     clase: sale, pero sin margen. Sube el objeto por encima de
-                     {ALT_MIN_BUENA:.0f}° — a esa altura ya cruzas dos masas de aire
-                     y pierdes cerca de un 20 % del flujo. {extra}""",
+                     f"""El cielo está en {c.cielo()} contra los {gate:.1f} de la clase: sale,
+                     pero sin margen. Elige los más brillantes, lejos de la Luna y por encima
+                     de {ALT_MIN_BUENA:.0f}° (a esa altura ya cruzas dos masas de aire).
+                     {extra}""",
                      en_resumen="right on the edge",
-                     en_detalle=f"""The sky is at {c.cielo()} against the {gate:.1f}
-                     this class asks for: it works, but with no margin. Get the target
-                     above {ALT_MIN_BUENA:.0f}° — at that altitude you are already
-                     crossing two air masses and losing close to 20 % of the flux.
-                     {extra_en}""")
-    return _fila(clave, etiqueta, VERDE, "condiciones de sobra",
-                 f"""Cielo en {c.cielo()} contra los {gate:.1f} que pide la clase.
-                 {extra or f'Elige por altura: por encima de {ALT_MIN_BUENA:.0f}° la '
-                            'masa de aire deja de ser el problema.'}""",
-                 en_resumen="conditions to spare",
-                 en_detalle=f"""Sky at {c.cielo()} against the {gate:.1f} the class
-                 asks for. {extra_en or f'Choose by altitude: above '
-                                        f'{ALT_MIN_BUENA:.0f}° air mass stops being '
-                                        'the problem.'}""")
+                     en_detalle=f"""The sky is at {c.cielo()} against the {gate:.1f} this class
+                     asks for: it works, but with no margin. Pick the brightest ones, far
+                     from the Moon and above {ALT_MIN_BUENA:.0f}° (at that altitude you
+                     already cross two air masses). {extra_en}""")
+    return _fila(clave, etiqueta, VERDE, "adelante",
+                 f"""Cielo en {c.cielo()} contra los {gate:.1f} que pide la clase. Tira cada
+                 objeto alrededor de su paso por el meridiano. {extra}""",
+                 en_resumen="go ahead",
+                 en_detalle=f"""Sky at {c.cielo()} against the {gate:.1f} the class asks for.
+                 Shoot each target around its meridian passage. {extra_en}""")
 
 
 def _emision(c: Conditions) -> dict:
     """La unica familia que cruza las dos filas: depende del FILTRO."""
     ha, oiii = _halfa(c), _oiii(c)
-    if ha["luz"] == VERDE and oiii["luz"] == ROJO:
+    if ha["luz"] == VERDE and oiii["luz"] != VERDE and c.luna_manda and not c.humo:
+        solo = oiii["luz"] == ROJO
         return _fila("emision", "Nebulosas de emisión", AMBAR,
-                     "sí, pero solo en Hα",
-                     f"""Es la familia que salva la noche con Luna: con {c.luna_pct} %
-                     iluminada y el cielo en {c.cielo()}, en Hα está verde y en OIII
-                     rojo. Si tu objeto es emisión pura — Norteamérica, Corazón,
-                     Roseta — adelante. Si vive del OIII, como el Velo o una
-                     planetaria grande, déjalo para otra noche.""",
-                     en_resumen="yes, but in Hα only",
-                     en_detalle=f"""This is the family that rescues a moonlit night:
-                     at {c.luna_pct} % illumination and a sky of {c.cielo()}, Hα is
-                     green and OIII is red. If your target is pure emission — North
-                     America, Heart, Rosette — go ahead. If it lives on OIII, like
-                     the Veil or a large planetary, leave it for another night.""")
+                     "sí, en Hα y SII",
+                     f"""Es la familia que salva las horas con Luna ({c.luna_pct} %): las
+                     regiones HII, que emiten sobre todo en Hα, salen bien.
+                     {'El OIII, no' if solo else 'El OIII, solo lejos de la Luna'}: deja
+                     los restos de supernova y las planetarias grandes para cuando no
+                     esté.""",
+                     en_resumen="yes, in Hα and SII",
+                     en_detalle=f"""This is the family that rescues the moonlit hours
+                     ({c.luna_pct} %): HII regions, which emit mostly in Hα, come out well.
+                     {'OIII does not' if solo else 'OIII, only far from the Moon'}: leave
+                     supernova remnants and large planetaries for when it is gone.""")
+    if c.turbio:
+        return _fila("emision", "Nebulosas de emisión", AMBAR,
+                     "regiones HII brillantes",
+                     f"""Hα: {ha['resumen']}. OIII: {oiii['resumen']}. Con k={c.k_txt()}, ve a
+                     por regiones HII brillantes y altas en Hα; los restos de supernova y lo
+                     débil, para una noche limpia.""",
+                     en_resumen="bright HII regions",
+                     en_detalle=f"""Hα: {ha['resumen_en']}. OIII: {oiii['resumen_en']}. At
+                     k={c.k_txt()}, go for bright HII regions high up in Hα; supernova
+                     remnants and faint targets, on a clean night.""")
     return _fila("emision", "Nebulosas de emisión", _peor(ha["luz"], oiii["luz"]),
-                 "según el filtro",
-                 f"""Hα: {ha['resumen']}. OIII: {oiii['resumen']}. La familia entera
-                 depende de por qué canal vive tu objeto.""",
-                 en_resumen="depends on the filter",
-                 en_detalle=f"""Hα: {ha['resumen_en']}. OIII: {oiii['resumen_en']}.
-                 The whole family depends on which channel your target lives on.""")
+                 "todos los filtros" if oiii["luz"] == VERDE else "según el filtro",
+                 f"""Hα: {ha['resumen']}. OIII: {oiii['resumen']}. Con el cielo en
+                 {c.cielo()}, da prioridad al canal que no podrías sacar con Luna.""",
+                 en_resumen="every filter" if oiii["luz"] == VERDE else "depends on the filter",
+                 en_detalle=f"""Hα: {ha['resumen_en']}. OIII: {oiii['resumen_en']}. With the
+                 sky at {c.cielo()}, give priority to the channel you could not shoot under
+                 the Moon.""")
 
 
 def _ifn(c: Conditions) -> dict:
     fila = _familia(c, "ifn", "IFN, halos y colas de marea", "extremo_contraste",
-                    extra="Es el objetivo más exigente en contraste que existe: "
-                          "o Luna nueva, o nada.",
+                    extra="Es lo más exigente en contraste que hay: solo en "
+                          "horas sin Luna, y muchas.",
                     extra_en="It is the most contrast-hungry target there is: "
-                             "new Moon, or nothing.")
+                             "Moon-free hours only, and many of them.")
     if fila["luz"] == VERDE and c.dark_hours and c.dark_hours < 5:
         return _fila("ifn", "IFN, halos y colas de marea", AMBAR,
                      "cielo sí, tiempo no",
-                     f"""El fondo da, pero solo hay {c.dark_hours:.1f} h de oscuridad
-                     astronómica. Este tipo de señal se construye con muchas horas:
-                     repartir una noche corta entre dos objetos deja los dos a
-                     medias.""",
+                     f"""El fondo da, pero solo hay {c.dark_hours:.1f} h buenas. Esta señal
+                     se construye con muchas horas: elige un solo campo y cuenta con
+                     volver otras noches.""",
                      en_resumen="sky yes, time no",
                      en_detalle=f"""The background is good enough, but there are only
-                     {c.dark_hours:.1f} h of astronomical darkness. This kind of
-                     signal is built out of many hours: splitting a short night
-                     between two targets leaves both half done.""")
+                     {c.dark_hours:.1f} good hours. This signal is built out of many
+                     hours: pick a single field and plan to come back on other
+                     nights.""")
     return fila
 
 
@@ -778,19 +1047,22 @@ def _planetas(c: Conditions) -> dict:
     demas esta rojo, y esa es justo la informacion que hace falta cuando la
     Luna arruina el cielo profundo.
     """
-    nombres = [n for n, _ in c.planets_up]
-    hay_luna = c.moon_up and c.moon_altitude_max is not None and c.moon_altitude_max > ALT_MIN_BUENA
+    nombres = [p[0] for p in c.planets_up]
+    hay_luna = _luna_de_objetivo(c)
     if not nombres and not hay_luna:
         return _fila("planetas", "Planetas y Luna", ROJO, "no hay nada arriba",
-                     f"""Ningun planeta pasa de {ALT_MIN_BUENA:.0f}° esta noche y la
-                     Luna tampoco sube lo suficiente. No es cuestion de
-                     condiciones: es que no hay a que apuntar.""",
+                     f"""Ningún planeta pasa de {ALT_MIN_BUENA:.0f}° esta noche, y la Luna
+                     tampoco da para objetivo.""",
                      en_resumen="there is nothing up",
-                     en_detalle=f"""No planet clears {ALT_MIN_BUENA:.0f}° tonight and
-                     the Moon does not rise high enough either. It is not a matter of
-                     conditions: there is simply nothing to point at.""")
-    lista = ", ".join(f"{n} ({a:.0f}°)" for n, a in c.planets_up)
-    lista_en = lista
+                     en_detalle=f"""No planet clears {ALT_MIN_BUENA:.0f}° tonight, and the
+                     Moon is no target either.""")
+    def _uno(p, en):
+        hora = (f" {'at' if en else 'a las'} {_hora(p[2])}"
+                if len(p) > 2 and p[2] is not None else "")
+        return f"{PLANETAS_EN.get(p[0], p[0]) if en else p[0]} ({p[1]:.0f}°{hora})"
+
+    lista = ", ".join(_uno(p, False) for p in c.planets_up)
+    lista_en = ", ".join(_uno(p, True) for p in c.planets_up)
     if hay_luna:
         lista = (lista + " y la Luna" if lista else "la Luna") + f" ({c.moon_altitude_max:.0f}°)"
         lista_en = (lista_en + " and the Moon" if lista_en else "the Moon") + f" ({c.moon_altitude_max:.0f}°)"
@@ -798,28 +1070,33 @@ def _planetas(c: Conditions) -> dict:
     alto_en = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "no band"
     if c.seeing_tercile == "desfavorable":
         return _fila("planetas", "Planetas y Luna", AMBAR, "hay objetivo, falta seeing",
-                     f"""Arriba tienes {lista}. Lo que decide aqui no es el fondo de
-                     cielo -- son objetos brillantes y les da igual -- sino la
-                     turbulencia, y esta noche llega hasta {alto}. Baja la focal,
-                     graba videos cortos y descarta mucho.""",
+                     f"""Arriba tienes {lista}. Lo que decide aquí es la
+                     turbulencia, y esta noche llega hasta {alto}. Baja la focal, graba
+                     vídeos cortos y descarta mucho.""",
                      en_resumen="target yes, seeing no",
                      en_detalle=f"""Up there you have {lista_en}. What decides here is
                      not the sky background — these are bright objects and it does not
                      matter to them — but turbulence, and tonight it reaches
                      {alto_en}. Drop the focal length, record short videos and discard
                      heavily.""")
+    if c.wind is not None and c.wind >= VIENTO_MALO:
+        return _fila("planetas", "Planetas y Luna", AMBAR, "hay objetivo, y viento",
+                     f"""Arriba tienes {lista}, pero con {c.wind * 3.6:.0f} km/h el tubo
+                     vibra a focal larga. Vídeos cortos y mucho descarte.""",
+                     en_resumen="target yes, and wind",
+                     en_detalle=f"""Up there you have {lista_en}, but at
+                     {c.wind * 3.6:.0f} km/h the tube shakes at long focal lengths. Short
+                     videos and heavy discarding.""")
     if c.seeing_tercile == "favorable":
         return _fila("planetas", "Planetas y Luna", VERDE, "objetivo y seeing",
                      f"""Arriba tienes {lista}, y el seeing es
-                     {c.seeing_tercile} (hasta {alto}). Es la combinacion que hace
-                     falta: aqui manda la turbulencia y no el fondo, asi que esta
-                     familia puede estar verde la misma noche en que el cielo
-                     profundo esta perdido.""",
+                     {c.seeing_tercile} (hasta {alto}). Aquí manda la
+                     turbulencia y no el fondo: tira cada uno alrededor de su hora más
+                     alta.""",
                      en_resumen="target and seeing",
                      en_detalle=f"""Up there you have {lista_en}, and the seeing is
-                     favourable (up to {alto_en}). That is the combination you need:
-                     here turbulence rules and not the background, so this family can
-                     be green on the very night deep sky is a write-off.""")
+                     favourable (up to {alto_en}). Here turbulence rules, not the
+                     background: shoot each one around its highest point.""")
     return _fila("planetas", "Planetas y Luna", AMBAR, "hay objetivo",
                  f"""Arriba tienes {lista}. El seeing es
                  {c.seeing_tercile or 'sin dato'} (hasta {alto}): se puede
@@ -842,7 +1119,7 @@ def _cumulos(c: Conditions) -> dict:
     llena y sale bien. Lo que se pierde son las estrellas debiles del halo y
     cualquier nebulosidad de fondo, no el cumulo.
     """
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
+    if c.luna_fuerte:
         return _fila("cumulos", "Cúmulos", AMBAR, "el cúmulo sí, el fondo no",
                      f"""Son estrellas, no superficie: con la Luna al {c.luna_pct} %
                      un globular brillante sale igual, y por eso son el mejor plan B
@@ -869,6 +1146,26 @@ def _cumulos(c: Conditions) -> dict:
 
 
 def _planetarias_obj(c: Conditions) -> dict:
+    por_luna = _oiii(c)["luz"] == ROJO
+    if por_luna or c.turbio:
+        if por_luna:
+            causa = f"con la Luna al {c.luna_pct} % es lo primero que se pierde"
+            causa_en = f"with the Moon at {c.luna_pct} % that is the first thing to go"
+        elif c.polvo:
+            causa = (f"el polvo (k={c.k_txt()}) se queda con un {_perdida(c, 1)} % en el "
+                     f"cenit")
+            causa_en = (f"dust (k={c.k_txt()}) keeps {_perdida(c, 1)} % of it at the "
+                        f"zenith")
+        else:
+            causa = f"con k={c.k_txt()} de humo o bruma pierde más que el rojo"
+            causa_en = f"at k={c.k_txt()} of smoke or haze it loses more than red"
+        return _fila("planetarias", "Nebulosas planetarias", AMBAR,
+                     "las brillantes; las envolturas, no",
+                     f"""Casi toda su luz es OIII, y {causa}. Las pequeñas y brillantes
+                     aguantan; las grandes y las envolturas débiles, para otra noche.""",
+                     en_resumen="the bright ones; not the shells",
+                     en_detalle=f"""Most of their light is OIII, and {causa_en}. The small
+                     bright ones hold up; large ones and faint shells, another night.""")
     if c.seeing_tercile == "desfavorable":
         alto = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "sin banda"
         alto_en = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "no band"
@@ -886,17 +1183,31 @@ def _planetarias_obj(c: Conditions) -> dict:
     alto_en = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "no band"
     return _fila("planetarias", "Nebulosas planetarias", VERDE,
                  "toleran el fondo",
-                 f"""Alto brillo superficial: con el cielo en {c.cielo()} aguantan la
-                 Luna mejor que ninguna otra familia. Lo que las decide es el seeing,
-                 y esta noche es {c.seeing_tercile or 'desconocido'} (hasta {alto}).
-                 Ojo si tu objeto vive del OIII, que es donde muchas tienen su
-                 señal.""",
+                 f"""Alto brillo superficial: con el cielo en {c.cielo()} salen bien
+                 las pequeñas. Lo que las decide es el seeing, y esta noche es
+                 {c.seeing_tercile or 'desconocido'} (hasta {alto}). Las envolturas
+                 débiles son OIII: mira qué dice su fila.""",
                  en_resumen="they tolerate the background",
                  en_detalle=f"""High surface brightness: with the sky at {c.cielo()}
-                 they take moonlight better than any other family. What decides them
-                 is the seeing, and tonight it is {_tercil_en(c.seeing_tercile)} (up
-                 to {alto_en}). Careful if your target lives on OIII, which is where
-                 many of them keep their signal.""")
+                 the small ones come out well. What decides them is the seeing, and
+                 tonight it is {_tercil_en(c.seeing_tercile)} (up to {alto_en}). Faint
+                 shells are OIII: check what its row says.""")
+
+
+def _claro(c: Conditions, en: bool = False) -> str:
+    """El bloque seguido con el que se puede contar, con sus horas si se saben."""
+    if c.clear_run is None and c.horas_claras == 0.0 and c.dark_hours:
+        return ("No long clear spell is expected in these hours." if en else
+                "En estas horas no se espera ningún claro largo.")
+    if c.clear_run is None:
+        return (f"{c.dark_hours:.1f} h of darkness." if en else
+                f"{c.dark_hours:.1f} h de oscuridad.")
+    horas = (c.clear_run[1] - c.clear_run[0]).total_seconds() / 3600
+    desde, hasta = (_hora(m) for m in c.clear_run)
+    return (f"Longest probably clear spell: {desde} to {hasta} "
+            f"({horas:.1f} h, Nerpio time)." if en else
+            f"El claro probable más largo va de {desde} a {hasta} "
+            f"({horas:.1f} h, hora de Nerpio).")
 
 
 def _transitos(c: Conditions) -> dict:
@@ -921,6 +1232,17 @@ def _transitos(c: Conditions) -> dict:
                      of them, depth and mid-time are left unconstrained, and without
                      baseline on both sides there is no reference. If you go out
                      anyway, pick a short transit well centred in the dark hours.""")
+    if c.clear_run_hours is not None and c.clear_run_hours < TRANSITO_MIN_H:
+        return _fila("transitos", "Tránsitos de exoplanetas", ROJO,
+                     "el claro es corto",
+                     f"""El rato seguido con el cielo probablemente abierto es de
+                     {c.clear_run_hours:.1f} h, y un tránsito corto con línea base a los dos
+                     lados pide unas {TRANSITO_MIN_H:.0f}. Medio tránsito sirve de poco.""",
+                     en_resumen="the clear spell is short",
+                     en_detalle=f"""The longest unbroken spell with probably open sky is
+                     {c.clear_run_hours:.1f} h, and a short transit with baseline on both
+                     sides asks for about {TRANSITO_MIN_H:.0f}. Half a transit is of little
+                     use.""")
     if c.dark_hours and c.dark_hours < 5:
         return _fila("transitos", "Tránsitos de exoplanetas", AMBAR,
                      "comprueba que cabe entero",
@@ -933,7 +1255,7 @@ def _transitos(c: Conditions) -> dict:
                      Before setting up, check that the WHOLE transit, with baseline
                      before and after, falls inside it with the star above
                      {ALT_MIN_BUENA:.0f}°. Half a transit is of little use.""")
-    if c.dust_alert or (c.k_total is not None and c.k_total > 0.25):
+    if c.turbio:
         return _fila("transitos", "Tránsitos de exoplanetas", AMBAR,
                      "la extinción se mete en la curva",
                      f"""Con k={c.k_txt()} la diferencia de color entre la estrella y
@@ -970,12 +1292,12 @@ def _transitos(c: Conditions) -> dict:
                f"the gradient." if c.luna_manda else
                f"The Moon is not a problem ({c.luna_pct} %).")
     return _fila("transitos", "Tránsitos de exoplanetas", VERDE, "noche para una curva",
-                 f"""Cielo estable y {c.dark_hours:.1f} h de oscuridad. {luna}
+                 f"""{_claro(c)} {luna}
                  Encuadra con la estrella siempre en los mismos píxeles (el flat
                  nunca es perfecto), línea base antes y después, y la estrella por
                  encima de {ALT_MIN_BUENA:.0f}° durante todo el evento.""",
                  en_resumen="a night for a light curve",
-                 en_detalle=f"""Stable sky and {c.dark_hours:.1f} h of darkness.
+                 en_detalle=f"""{_claro(c, True)}
                  {luna_en} Frame it with the star on the same pixels throughout (the
                  flat is never perfect), baseline before and after, and the star
                  above {ALT_MIN_BUENA:.0f}° for the whole event.""")
@@ -990,6 +1312,16 @@ def _variables(c: Conditions) -> dict:
     transito. Y las debiles -- una Mira cerca del minimo, una cataclismica en
     quietud -- son las unicas a las que la Luna les hace dano de verdad.
     """
+    if c.clear_run_hours is not None and c.clear_run_hours < 3.0 and (
+            c.open_probability is None or c.open_probability >= 0.6):
+        return _fila("variables", "Estrellas variables", AMBAR, "solo las lentas",
+                     f"""El claro seguido es de {c.clear_run_hours:.1f} h: da para medir Miras
+                     y semirregulares, que piden un punto por noche, pero no para el ciclo
+                     de una eclipsante o una RR Lyrae.""",
+                     en_resumen="slow ones only",
+                     en_detalle=f"""The unbroken clear spell is {c.clear_run_hours:.1f} h:
+                     enough for Miras and semiregulars, which need one point per night, but
+                     not for the cycle of an eclipsing binary or an RR Lyrae.""")
     if c.open_probability is not None and c.open_probability < 0.6:
         pct = f"{c.open_probability * 100:.0f}"
         return _fila("variables", "Estrellas variables", AMBAR, "solo las lentas",
@@ -1002,7 +1334,7 @@ def _variables(c: Conditions) -> dict:
                      series on an eclipsing binary or an RR Lyrae will come out in
                      pieces. But a Mira or a semiregular needs one point per night:
                      use a clear spell to measure the slow ones.""")
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
+    if c.luna_fuerte:
         return _fila("variables", "Estrellas variables", AMBAR, "las débiles no",
                      f"""Con la Luna al {c.luna_pct} % el fondo en {c.cielo()}
                      mag/arcsec² sube el error de las estrellas débiles: una Mira
@@ -1015,7 +1347,7 @@ def _variables(c: Conditions) -> dict:
                      near minimum or a cataclysmic variable in quiescence comes out
                      with huge error bars. Bright stars and eclipsing-binary series are
                      fine; stay more than {MOON_SEP_MIN:.0f}° from the disc.""")
-    if c.dust_alert or (c.k_total is not None and c.k_total > 0.25):
+    if c.turbio:
         return _fila("variables", "Estrellas variables", AMBAR, "cuidado con el color",
                      f"""Con k={c.k_txt()} cada filtro pierde distinto. Para una
                      serie diferencial da igual si las comparativas son de color
@@ -1028,14 +1360,22 @@ def _variables(c: Conditions) -> dict:
                      comparison stars are of similar colour; to report in a standard
                      system (as the AAVSO asks) do not use transformation coefficients
                      derived on this sky, nor use this sky to derive them.""")
+    if c.dark_hours and c.horas_claras < 3.0:
+        return _fila("variables", "Estrellas variables", VERDE, "las débiles",
+                     f"""{_claro(c)} No da para una serie larga, pero sí para las débiles: una
+                     Mira cerca del mínimo, una cataclísmica en quietud. Las series, con
+                     estrellas brillantes, que aguantan la Luna.""",
+                     en_resumen="the faint ones",
+                     en_detalle=f"""{_claro(c, True)} Not enough for a long series, but enough
+                     for the faint ones: a Mira near minimum, a cataclysmic variable in
+                     quiescence. Run the series on bright stars, which put up with the
+                     Moon.""")
     return _fila("variables", "Estrellas variables", VERDE, "series largas",
-                 f"""Cielo estable y {c.dark_hours:.1f} h de oscuridad: es la noche
-                 de las series continuas — mínimos de eclipsantes, máximos de RR
+                 f"""{_claro(c)} Es la noche de las series continuas — mínimos de eclipsantes, máximos de RR
                  Lyrae, delta Scuti — y de las débiles. Por encima de
                  {ALT_MIN_BUENA:.0f}° y con comparativas de la carta AAVSO.""",
                  en_resumen="long series",
-                 en_detalle=f"""Stable sky and {c.dark_hours:.1f} h of darkness: this
-                 is the one for continuous series — eclipsing-binary minima, RR Lyrae
+                 en_detalle=f"""{_claro(c, True)} This is the one for continuous series — eclipsing-binary minima, RR Lyrae
                  maxima, delta Scuti — and for the faint ones. Above
                  {ALT_MIN_BUENA:.0f}° and with comparison stars from the AAVSO
                  chart.""")
@@ -1051,27 +1391,27 @@ def evaluate(conditions: Conditions) -> dict:
     """
     c = conditions
     adquisicion = [
-        _banda_ancha(c, "rgb", "RGB / color", SKY_GATE["normal"]),
-        _banda_ancha(c, "luminancia", "Luminancia", SKY_GATE["bajo_contraste"]),
-        _halfa(c), _oiii(c), _sii(c), _dual(c), _infrarrojo(c),
-        _planetaria(c), _fotometria(c),
+        _por_luna(c, lambda x: _banda_ancha(x, "rgb", "RGB / color",
+                                            SKY_GATE["normal"])),
+        _por_luna(c, lambda x: _banda_ancha(x, "luminancia", "Luminancia",
+                                            SKY_GATE["bajo_contraste"])),
+        _por_luna(c, _halfa, mejor_con_luna=True), _por_luna(c, _oiii),
+        _por_luna(c, _sii, mejor_con_luna=True), _por_luna(c, _dual),
+        _por_luna(c, _infrarrojo, mejor_con_luna=True), _planetaria(c), _por_luna(c, _fotometria),
     ]
     objetos = [
-        _familia(c, "galaxias", "Galaxias", "normal"),
-        _emision(c),
-        _familia(c, "reflexion", "Nebulosas de reflexión", "bajo_contraste",
-                 extra="Son luz de estrellas reflejada en polvo: banda ancha "
-                       "obligatoria, y por eso la Luna les hace todo el daño. "
-                       "Nada de banda estrecha aquí.",
-                 extra_en="They are starlight reflected off dust: broadband is "
-                          "mandatory, which is why the Moon does all the damage "
-                          "here. No narrowband."),
-        _planetarias_obj(c),
-        _cumulos(c),
+        _por_luna(c, lambda x: _familia(x, "galaxias", "Galaxias", "normal")),
+        _por_luna(c, _emision),
+        _por_luna(c, lambda x: _familia(
+            x, "reflexion", "Nebulosas de reflexión", "bajo_contraste",
+            extra="Son luz de estrellas reflejada en polvo: solo banda ancha.",
+            extra_en="They are starlight reflected off dust: broadband only.")),
+        _por_luna(c, _planetarias_obj),
+        _por_luna(c, _cumulos),
         _planetas(c),
-        _ifn(c),
+        _por_luna(c, _ifn),
         _transitos(c),
-        _variables(c),
+        _por_luna(c, _variables),
     ]
     return {"adquisicion": adquisicion, "objetos": objetos,
             "avisos": _avisos(c), "limitante": limitante(c),
@@ -1103,22 +1443,31 @@ REFERENCIAS = [
      "usado_en": ["ha", "oiii", "sii", "dual"]},
     {"tema": "Humedad y aerosol (crecimiento higroscópico)",
      "dice": "Con humedad alta el aerosol capta agua y crece: sube la extinción "
-             "por encima de la que predice un AOD seco, y cerca del 92 % la "
-             "ordenación espectral llega a invertirse. También hace que la misma "
+             "por encima de la que predice un AOD seco. También hace que la misma "
              "Luna disperse más (Mie).",
      "tema_en": "Humidity and aerosol (hygroscopic growth)",
      "dice_en": "At high humidity the aerosol takes up water and grows: extinction "
-                "climbs above what a dry AOD predicts, and near 92 % the spectral "
-                "ordering can invert. It also makes the same Moon scatter more "
-                "(Mie).",
-     "usado_en": ["rgb", "luminancia", "oiii", "ir"]},
-    {"tema": "Vapor de agua e infrarrojo",
-     "dice": "Entre 1 y 10 mm de agua precipitable, la banda J pierde hasta un "
-             "21 % de transmisión mientras H y K se mueven menos del 5 %.",
-     "tema_en": "Water vapour and the infrared",
-     "dice_en": "Between 1 and 10 mm of precipitable water the J band loses up to "
-                "21 % of its transmission while H and K move by less than 5 %.",
-     "usado_en": ["ir"]},
+                "climbs above what a dry AOD predicts. It also makes the same Moon "
+                "scatter more (Mie).",
+     "usado_en": ["rgb", "luminancia", "oiii"]},
+    {"tema": "Calima y humo",
+     "dice": "El polvo sahariano es de grano grueso y atenúa casi igual en azul y en "
+             "rojo (exponente de Ångström ~0,4); el humo y la bruma fina, mucho más en "
+             "azul (~1,6). Por eso ningún filtro esquiva la calima.",
+     "tema_en": "Dust and smoke",
+     "dice_en": "Saharan dust is coarse and dims blue and red almost equally (Ångström "
+                "exponent ~0.4); smoke and fine haze, far more in blue (~1.6). That is "
+                "why no filter dodges the dust.",
+     "usado_en": ["rgb", "luminancia", "ha", "oiii", "sii", "dual", "ir"]},
+    {"tema": "Fondo de cielo y tiempo de exposición",
+     "dice": "Con el fondo mandando, el tiempo para la misma señal/ruido crece como el "
+             "brillo del cielo: 10^(0,4·Δm). Una magnitud más de fondo son 2,5 veces "
+             "más horas.",
+     "tema_en": "Sky background and exposure time",
+     "dice_en": "When the background dominates, the time for the same signal-to-noise "
+                "grows with sky brightness: 10^(0.4·Δm). One magnitude more of "
+                "background is 2.5 times the hours.",
+     "usado_en": ["rgb", "luminancia", "galaxias", "reflexion", "ifn"]},
     {"tema": "Seeing y viento en altura",
      "dice": "El viento a 200 hPa (el chorro, ~12 km) es el predictor de altura "
              "habitual y correla con el empeoramiento del seeing; pero la capa de "
@@ -1181,38 +1530,37 @@ def _avisos(c: Conditions) -> list[dict]:
         luz = ROJO if c.dew_margin < DEW_CRITICO else AMBAR
         salida.append(_fila(
             "rocio", "Rocío", luz, f"{c.dew_margin:.1f}° de margen",
-            f"""El aire está a {c.dew_margin:.1f}° del punto de rocío, y este margen
-            es OPTIMISTA: el frontal radia al cielo y está más frío que el aire, así
-            que condensa antes. Resistencia puesta y parasol largo; cuando empaña,
-            las tomas siguen saliendo y todas valen para nada.""",
+            f"""En la peor hora de la noche el aire se queda a {c.dew_margin:.1f}° del
+            punto de rocío, y la óptica se enfría más que el aire. Enciende la
+            resistencia desde el principio y vigila si el tamaño de estrella crece
+            poco a poco: es la primera señal de que empaña.""",
             en_resumen=f"{c.dew_margin:.1f}° of margin",
-            en_detalle=f"""The air is {c.dew_margin:.1f}° from the dew point, and this
-            margin is OPTIMISTIC: the front element radiates to the sky and sits
-            colder than the air, so it condenses sooner. Heater on and a long dew
-            shield; once it fogs, the subs keep coming and every one of them is
-            worthless."""))
+            en_detalle=f"""At the worst hour of the night the air sits {c.dew_margin:.1f}°
+            from the dew point, and the optics get colder than the air. Turn the heater
+            on from the start and watch for star size creeping up: it is the first sign
+            of fogging."""))
     if c.wind is not None and c.wind >= VIENTO_VIGILAR:
         luz = ROJO if c.wind >= VIENTO_MALO else AMBAR
         salida.append(_fila(
             "viento", "Viento", luz, f"{c.wind * 3.6:.0f} km/h",
-            f"""A focal larga el guiado sufre y una racha arruina la toma entera:
-            baja el tiempo de exposición individual y cuenta con descartar más de lo
-            normal. Aviso: la racha prevista no está calibrada contra ninguna verdad
-            terreno y el modelo se ha medido corto en viento medio.""",
+            f"""Viento medio de la noche; las rachas son mayores. A focal larga el
+            guiado sufre: acorta la exposición individual y cuenta con descartar más
+            tomas.""",
             en_resumen=f"{c.wind * 3.6:.0f} km/h",
-            en_detalle="""At long focal lengths guiding suffers and a single gust
-            ruins the whole sub: shorten the individual exposure and expect to discard
-            more than usual. Warning: the forecast gust is not calibrated against any
-            ground truth, and the model has measured short on mean wind."""))
+            en_detalle="""Mean wind for the night; gusts run higher. At long focal
+            lengths guiding suffers: shorten the individual exposure and expect to discard
+            more subs."""))
     if c.open_probability is not None and c.open_probability < 0.6:
         salida.append(_fila(
-            "nubes", "Nubes", AMBAR, f"{c.open_probability*100:.0f} % utilizable",
-            """Encadena tomas cortas y guarda cada subframe: una sesión partida en
-            trozos de veinte minutos se salva; un mosaico de seis paneles, no.""",
+            "nubes", "Nubes", ROJO if c.open_probability < 0.5 else AMBAR,
+            f"{c.open_probability*100:.0f} % utilizable",
+            """Los semáforos dicen qué rendiría SI despeja. Un solo objeto, brillante y
+            alto, con tomas cortas: una sesión a trozos se salva; un mosaico o una serie
+            de tránsito, no.""",
             en_resumen=f"{c.open_probability*100:.0f} % usable",
-            en_detalle="""Chain short exposures and keep every subframe: a session
-            broken into twenty-minute pieces can be salvaged; a six-panel mosaic
-            cannot."""))
+            en_detalle="""The lights say what would work IF it clears. One target, bright
+            and high, with short subs: a session in pieces can be salvaged; a mosaic or a
+            transit series cannot."""))
     if c.dark_hours and c.dark_hours < 5:
         salida.append(_fila(
             "noche_corta", "Noche corta", AMBAR, f"{c.dark_hours:.1f} h de oscuridad",
@@ -1231,38 +1579,53 @@ def limitante(c: Conditions) -> str | None:
     `transparencia` u `oscuridad` -- para que la pagina pueda pintarla en rojo.
     El orden es el de cuanto estropea la noche, no el de la pantalla.
     """
-    if c.luna_manda and c.moon_illumination >= MOON_MID:
+    # Una Luna que deja libre casi toda la noche no es lo que la limita.
+    casi_libre = (c.moonless is not None and c.dark_hours
+                  and c.moonless_hours >= VENTANA_CASI_TODA * c.dark_hours)
+    manda = c.luna_manda and not casi_libre
+    if manda and (c.con_luna() if c.moonless is not None else c).luna_fuerte:
         return "luna"
     if c.dust_alert:
         return "transparencia"
     if c.seeing_tercile == "desfavorable":
         return "seeing"
-    if c.k_total is not None and c.k_total > 0.25:
+    if c.k_total is not None and c.k_total > K_TURBIO:
         return "transparencia"
     if c.dark_hours and c.dark_hours < 5:
         return "oscuridad"
-    if c.luna_manda:
+    con = c.con_luna() if c.moonless is not None else c
+    if manda and (con.sky_mag is None
+                  or con.sky_mag < SKY_GATE["bajo_contraste"] + MARGEN_CON_LUNA):
         return "luna"
     return None
+
+
+def _minuscula(etiqueta: str) -> str:
+    """Inicial en minuscula, salvo siglas ("IFN") y la Luna, que es nombre propio."""
+    if etiqueta[:2].isupper():
+        return etiqueta
+    return etiqueta[:1].lower() + etiqueta[1:]
 
 
 def _lista(nombres: list[str], en: bool = False) -> str:
     if len(nombres) == 1:
         return nombres[0]
-    return ", ".join(nombres[:-1]) + (" and " if en else " y ") + nombres[-1]
+    nexo = " and " if en else " e " if nombres[-1][:1] in "Ii" else " y "
+    if not en and " y " in nombres[-2]:
+        nexo = "," + nexo
+    return ", ".join(nombres[:-1]) + nexo + nombres[-1]
 
 
 def _titular(c: Conditions, adquisicion: list, objetos: list,
              lang: str = "es") -> str:
-    """Todo lo que esta en verde, dicho entero.
+    """Primero CUANDO, luego que: el plan de la noche en dos o tres frases.
 
-    Antes nombraba un verde y un rojo de ejemplo, y eso obliga a leerse las
-    dos filas para saber si te has perdido algo. Si el resumen no es
-    exhaustivo, no es un resumen: es una muestra.
+    Nombra todo lo verde, dicho entero: si el resumen no es exhaustivo, no es un
+    resumen, es una muestra. Y desde el 28-12-2026 separa las horas sin Luna de las
+    demas, que es la decision que se viene a tomar.
 
     Se compone en los dos idiomas desde la MISMA lista de filas, asi que el
-    titular ingles no puede nombrar cosas distintas del castellano: sale de los
-    mismos semaforos y solo cambian la etiqueta y los conectores.
+    titular ingles no puede nombrar cosas distintas del castellano.
     """
     en = lang == "en"
     campo = "etiqueta_en" if en else "etiqueta"
@@ -1273,26 +1636,46 @@ def _titular(c: Conditions, adquisicion: list, objetos: list,
                     f"short plan and short exposures.")
         return (f"Noche poco fiable ({pct} % de que sea "
                 f"utilizable): plan corto y tomas cortas.")
-    tecnicas = [f[campo] for f in adquisicion if f["luz"] == VERDE]
-    familias = [f[campo] for f in objetos if f["luz"] == VERDE]
-    if not tecnicas and not familias:
-        return ("No technique or family is comfortable tonight." if en else
-                "Ninguna tecnica ni familia esta comoda esta noche.")
+
+    def nombres(filas):
+        return [f[campo] if f in adquisicion else _minuscula(f[campo]) for f in filas]
+
+    todas = adquisicion + objetos
+    ventana = [f for f in todas
+               if f.get("ventana_sin_luna") == "solo" and f["luz"] != VERDE]
+    resto = [f for f in todas if f not in ventana]
+    tecnicas = nombres([f for f in resto if f["luz"] == VERDE and f in adquisicion])
+    familias = nombres([f for f in resto if f["luz"] == VERDE and f in objetos])
+    frases = []
+    if ventana and c.moonless_usable is not None and c.moonless_usable < 0.5:
+        pct = f"{c.moonless_usable * 100:.0f}"
+        frases.append(f"Moon-free from {_tramo(c, True)}, but probably cloudy ({pct} % "
+                      f"usable): broadband and OIII only if it clears." if en else
+                      f"Sin Luna de {_tramo(c)}, pero probablemente nublado ({pct} % "
+                      f"utilizable): banda ancha y OIII, solo si despeja.")
+    elif ventana:
+        frases.append(f"Moon-free from {_tramo(c, True)}: save it for "
+                      f"{_lista(nombres(ventana), en)}." if en else
+                      f"Sin Luna de {_tramo(c)}: resérvalo para "
+                      f"{_lista(nombres(ventana), en)}.")
     partes = []
     if tecnicas:
         partes.append((f"Go ahead with {_lista(tecnicas, en)}" if en else
                        f"Adelante con {_lista(tecnicas, en)}"))
     if familias:
-        bajas = [f.lower() for f in familias]
         if en:
-            partes.append(("aim at " if tecnicas else "Aim at ") + _lista(bajas, en))
+            partes.append(("aim at " if tecnicas else "Aim at ") + _lista(familias, en))
         else:
-            partes.append(("apunta a " if tecnicas else "Apunta a ") + _lista(bajas, en))
+            partes.append(("apunta a " if tecnicas else "Apunta a ") + _lista(familias, en))
     # Punto y coma entre las dos mitades: con "y" la frase encadena dos "y"
     # seguidas -- "...y Planetaria y lunar y apunta a..." -- y se lee fatal.
-    frase = "; ".join(partes) + "."
-    rojos = [f[campo] for f in adquisicion + objetos if f["luz"] == ROJO]
+    if partes:
+        frases.append("; ".join(partes) + ".")
+    if not frases:
+        return ("No technique or family is comfortable tonight." if en else
+                "Ninguna técnica ni familia está cómoda esta noche.")
+    rojos = nombres([f for f in todas if f["luz"] == ROJO])
     if rojos:
-        frase += (f" Not today: {_lista(rojos, en)}." if en else
-                  f" Hoy no: {_lista(rojos, en)}.")
-    return frase
+        frases.append(f"Not today: {_lista(rojos, en)}." if en else
+                      f"Hoy no: {_lista(rojos, en)}.")
+    return " ".join(frases)

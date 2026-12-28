@@ -46,6 +46,7 @@ def nightly_jets(root: Path, now: dt.datetime) -> dict[dt.date, float]:
     # Directo sobre los Parquet de `forecasts/` y no por `queries.connect`, que
     # monta todas las vistas del archivo: aqui solo hacen falta los niveles altos.
     import duckdb
+    from .queries import JET_ORDER      # el mismo modelo que se publica
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     files = (Path(root) / "forecasts" / "**" / "*.parquet").as_posix()
@@ -56,7 +57,7 @@ def nightly_jets(root: Path, now: dt.datetime) -> dict[dt.date, float]:
         WHERE site_id = 'nerpio' AND valid_utc BETWEEN ? AND ?
           AND (v200 IS NOT NULL OR v250 IS NOT NULL OR v300 IS NOT NULL)
         QUALIFY row_number() OVER (PARTITION BY valid_utc
-                                   ORDER BY run_utc DESC, retrieved_at DESC) = 1
+                                   ORDER BY {JET_ORDER}, retrieved_at DESC) = 1
     """, [now - dt.timedelta(days=WINDOW_DAYS), now]).fetchall()
     by_night: dict[dt.date, list[float]] = {}
     for valid, jet in rows:

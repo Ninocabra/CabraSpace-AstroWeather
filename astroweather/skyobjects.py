@@ -200,7 +200,12 @@ def planet_positions(when: dt.datetime, site: Site = NERPIO) -> list[dict]:
     for name, magnitude in PLANETS.items():
         body = {"Venus": "venus", "Júpiter": "jupiter", "Marte": "mars",
                 "Saturno": "saturn", "Mercurio": "mercury"}[name]
-        position = get_body(body, time, where).icrs
+        # NOT `.icrs`: for a body at a finite distance astropy also moves the
+        # ORIGIN to the solar-system barycentre, so it returned where the planet
+        # is seen from the Sun. Until 28-12-2026 that is what was published:
+        # Venus 93 degrees off, Mars 32, Jupiter 8. GCRS keeps the observer and
+        # its axes are the ICRS ones.
+        position = get_body(body, time, where)
         results.append({"name": name, "ra": round(float(position.ra.deg), 3),
                         "dec": round(float(position.dec.deg), 3),
                         "mag": magnitude, "magnitude_is_nominal": True})

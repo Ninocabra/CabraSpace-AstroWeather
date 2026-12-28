@@ -11,6 +11,7 @@ redacta su propio texto, y una rama sin traducir solo aparece la noche en que se
 dispara. Un unico caso de ejemplo no habria cazado nada.
 """
 
+import datetime as dt
 import itertools
 
 import pytest
@@ -32,7 +33,28 @@ def _noches():
             planets_up=[("Marte", 45.0)])
 
 
-CASOS = list(_noches())
+
+def _noches_partidas():
+    """Las ramas nuevas del 28-12-2026: Luna a medias, humo, claros cortos y viento."""
+    desde = dt.datetime(2026, 12, 28, 18, 31, tzinfo=dt.timezone.utc)
+    for luna, horas, usable, turbio, claro, abierta in itertools.product(
+            (0.3, 0.7), (0.7, 3.8, 9.5), (0.2, 0.9), (None, "polvo", "humo"),
+            (2.0, 9.0), (0.4, 0.9)):
+        yield Conditions(
+            moon_illumination=luna, moon_altitude_max=50.0, moon_up=True,
+            sky_mag=20.1, sky_dark=21.75, sky_moon=19.1,
+            moonless=(desde, desde + dt.timedelta(hours=horas)), moonless_hours=horas,
+            moonless_usable=usable, seeing_tercile="normal", seeing_range=(0.9, 1.6),
+            aod=0.3 if turbio else 0.05, k_total=0.4 if turbio else 0.17,
+            dust_alert=turbio == "polvo", angstrom=0.5 if turbio == "polvo" else 1.5,
+            open_probability=abierta, dark_hours=11.3, clear_run_hours=claro,
+            clear_run=(desde, desde + dt.timedelta(hours=claro)),
+            planets_up=(("Júpiter", 65.0, desde),))
+
+
+# Repartidas entre las de siempre: varias pruebas miran solo las primeras.
+CASOS = [c for par in itertools.zip_longest(_noches(), _noches_partidas())
+         for c in par if c is not None]
 
 
 def test_hay_bastantes_noches_que_barrer():
@@ -90,7 +112,7 @@ def test_el_titular_ingles_nombra_lo_mismo_que_el_castellano(c):
 # valor interno en castellano y "favorable" se escribe casi igual en los dos
 # idiomas, asi que disimulaba a sus dos hermanos.
 CASTELLANAS = ("desfavorable", "sin dato", "desconocido", "sin banda",
-               "la Luna", " el cielo", "noche")
+               "la Luna", " el cielo", "noche", "Júpiter", " de la ", " hora ")
 
 
 @pytest.mark.parametrize("c", CASOS[:96])

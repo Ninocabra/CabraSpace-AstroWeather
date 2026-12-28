@@ -16,9 +16,12 @@ reader is responsible for two things:
 from __future__ import annotations
 
 import datetime as dt
+import statistics
 from pathlib import Path
 
 import duckdb
+
+from .numeros import finito
 
 DATA_ROOT = Path(__file__).resolve().parent.parent / "data"
 
@@ -121,6 +124,17 @@ FALLBACK_AOD_TOTAL = 0.07
 FALLBACK_AOD_DUST = 0.01
 FALLBACK_JET_MS = 25.0
 
+# EL DESEMPATE, ESCRITO. `run_utc` es el DIA de la recogida (M16), asi que ECMWF, GFS, ICON
+# y Meteo-France empatan siempre, y `ORDER BY run_utc DESC` a secas dejaba que ganara uno
+# al azar en cada ejecucion: el 28-12-2026, con los mismos datos, el jet salio 8,9, 9,2,
+# 9,4 y 9,5 m/s, y la noche del 29 cambio de seeing "favorable" a "normal". Entre
+# empatados hay 3,2 m/s de mediana y 9 en el percentil 90. Gana el ECMWF, que es lo que
+# declara `jet_source`; si un dia falta, el siguiente por nombre, pero siempre el mismo.
+JET_ORDER = "run_utc DESC, (model = 'ecmwf_ifs025') DESC, model"
+# El AOD empata igual entre las dos fuentes de CAMS (616 de 2.221 horas desde octubre).
+# Gana la que trae el polvo: total y polvo tienen que salir de la misma mano.
+AOD_ORDER = "epoch_us(run_utc) * 2 + CAST(model = 'cams_ads' AS BIGINT)"
+
 
 def night_inputs(start, end, site_id: str = "nerpio",
                  root: Path | None = None) -> dict:
@@ -145,7 +159,7 @@ def night_inputs(start, end, site_id: str = "nerpio",
         return result                     # sin archivo, los supuestos y a decirlo
 
     try:
-        row = connection.execute("""
+        row = connection.execute(f"""
             SELECT median(aod_total), median(aod_dust), count(*) FROM (
                 -- EL VALOR MAS FRESCO DE CADA COLUMNA, no la fila mas fresca.
                 -- Tercera vez que este proyecto se come el mismo fallo (las otras
@@ -170,8 +184,8 @@ def night_inputs(start, end, site_id: str = "nerpio",
                 --
                 -- `arg_max` ignora los NULL del argumento: cada columna se queda
                 -- con su valor mas reciente que EXISTE.
-                SELECT arg_max(aod_total, run_utc) AS aod_total,
-                       arg_max(aod_dust,  run_utc) AS aod_dust
+                SELECT arg_max(aod_total, {AOD_ORDER}) AS aod_total,
+                       arg_max(aod_dust,  {AOD_ORDER}) AS aod_dust
                 FROM forecasts
                 WHERE site_id = ? AND valid_utc BETWEEN ? AND ?
                   AND (aod_total IS NOT NULL OR aod_dust IS NOT NULL)
@@ -193,7 +207,7 @@ def night_inputs(start, end, site_id: str = "nerpio",
         # El "jet" del perfil Hufnagel-Valley es el viento de la capa del chorro,
         # o sea el MAYOR de los niveles altos, no el de uno elegido a dedo. Se
         # toma por hora y se resume con la mediana de la noche.
-        row = connection.execute("""
+        row = connection.execute(f"""
             SELECT median(jet), count(*) FROM (
                 SELECT greatest(coalesce(v200, 0), coalesce(v250, 0),
                                 coalesce(v300, 0)) AS jet
@@ -201,7 +215,7 @@ def night_inputs(start, end, site_id: str = "nerpio",
                 WHERE site_id = ? AND valid_utc BETWEEN ? AND ?
                   AND (v200 IS NOT NULL OR v250 IS NOT NULL OR v300 IS NOT NULL)
                 QUALIFY row_number() OVER (
-                    PARTITION BY valid_utc ORDER BY run_utc DESC) = 1)
+                    PARTITION BY valid_utc ORDER BY {JET_ORDER}) = 1)
         """, [site_id, start, end]).fetchone()
         if row and row[1] and row[0]:
             result["jet_speed"] = float(row[0])
@@ -246,7 +260,7 @@ def night_series(start, end, site_id: str = "nerpio",
     # la fila del uno con las columnas del otro en blanco. Cada uno con su
     # filtro de no-nulo, y luego se juntan por hora.
     try:
-        for valid, aod_total, aod_dust in connection.execute("""
+        for valid, aod_total, aod_dust in connection.execute(f"""
             -- EL VALOR MAS FRESCO DE CADA COLUMNA, no la fila mas fresca.
             -- Tercera vez que este proyecto se come el mismo fallo (las otras
             -- dos: la nube contra la racha en `tonight`, y la pasada de solo
@@ -271,8 +285,8 @@ def night_series(start, end, site_id: str = "nerpio",
             -- `arg_max` ignora los NULL del argumento: cada columna se queda
             -- con su valor mas reciente que EXISTE.
             SELECT valid_utc,
-                   arg_max(aod_total, run_utc) AS aod_total,
-                   arg_max(aod_dust,  run_utc) AS aod_dust
+                   arg_max(aod_total, {AOD_ORDER}) AS aod_total,
+                   arg_max(aod_dust,  {AOD_ORDER}) AS aod_dust
             FROM forecasts
             WHERE site_id = ? AND valid_utc BETWEEN ? AND ?
               AND (aod_total IS NOT NULL OR aod_dust IS NOT NULL)
@@ -286,7 +300,7 @@ def night_series(start, end, site_id: str = "nerpio",
         pass
 
     try:
-        for valid, jet in connection.execute("""
+        for valid, jet in connection.execute(f"""
             SELECT valid_utc,
                    greatest(coalesce(v200, 0), coalesce(v250, 0),
                             coalesce(v300, 0)) AS jet
@@ -294,7 +308,7 @@ def night_series(start, end, site_id: str = "nerpio",
             WHERE site_id = ? AND valid_utc BETWEEN ? AND ?
               AND (v200 IS NOT NULL OR v250 IS NOT NULL OR v300 IS NOT NULL)
             QUALIFY row_number() OVER (
-                PARTITION BY valid_utc ORDER BY run_utc DESC) = 1
+                PARTITION BY valid_utc ORDER BY {JET_ORDER}) = 1
             ORDER BY valid_utc
         """, [site_id, start, end]).fetchall():
             if jet:
@@ -302,6 +316,64 @@ def night_series(start, end, site_id: str = "nerpio",
     except Exception:
         pass
     return salida
+
+
+# Dias con los que se mide el sesgo de la superficie prevista, y horas emparejadas que
+# hacen falta para fiarse. Medido el 28-12-2026 sobre 101 noches: el sensor de las 12 UTC
+# erraba 16 puntos la humedad de la noche y daba 3,6 grados de mas en el margen de rocio;
+# la prevision cruda, 11 puntos; corregida con sus 30 dias anteriores, 7 y sin sesgo.
+SURFACE_BIAS_DAYS = 30
+SURFACE_MIN_HOURS = 60
+
+
+def night_surface(start, end, site_id: str = "nerpio", root: Path | None = None) -> dict:
+    """Humedad, margen de rocio y viento PREVISTOS para la noche, sin su sesgo local.
+
+    El modelo no es el observatorio: prevé mas humedad y la mitad del viento. El sesgo es
+    la mediana de (previsto - medido) en horas nocturnas de los ultimos
+    `SURFACE_BIAS_DAYS` dias contra la estacion del sitio. Lo que no se pueda corregir
+    sale None: un aviso de equipo con un numero que se sabe torcido es peor que ninguno.
+
+    Humedad y viento van en mediana; el margen de rocio, en su PEOR hora, que es la que
+    empana la optica.
+    """
+    result = {"humidity": None, "dew_margin": None, "wind": None}
+    try:
+        rows = connect(root).execute("""
+            WITH f AS (
+                SELECT valid_utc AS hora,
+                       arg_max(rh2m, run_utc) AS rh,
+                       arg_max(t2m - td2m, run_utc) AS margen,
+                       arg_max(wind10m, run_utc) AS viento
+                FROM forecasts
+                WHERE site_id = ? AND member IS NULL AND model = 'ecmwf_ifs'
+                  AND rh2m IS NOT NULL
+                  AND valid_utc BETWEEN CAST(? AS TIMESTAMPTZ) - to_days(?) AND ?
+                GROUP BY 1),
+            m AS (
+                SELECT date_trunc('hour', t_utc) AS hora, median(rh) AS rh,
+                       median(t2m - dew_point) AS margen, median(wind) AS viento
+                FROM measurements
+                WHERE site_id = ? AND source = 'astrocamp_meteo'
+                  AND t_utc BETWEEN CAST(? AS TIMESTAMPTZ) - to_days(?) AND ?
+                GROUP BY 1)
+            SELECT f.hora, f.rh, f.margen, f.viento, m.rh, m.margen, m.viento
+            FROM f LEFT JOIN m USING (hora) ORDER BY 1
+        """, [site_id, start, SURFACE_BIAS_DAYS, end,
+              site_id, start, SURFACE_BIAS_DAYS, start]).fetchall()
+    except Exception:
+        return result
+    noche = [r for r in rows if start <= r[0] <= end]
+    antes = [r for r in rows if r[0] < start and (r[0].hour >= 20 or r[0].hour <= 4)]
+    for campo, i, resumen in (("humidity", 1, statistics.median), ("dew_margin", 2, min),
+                              ("wind", 3, statistics.median)):
+        previstos = [v for v in (finito(r[i]) for r in noche) if v is not None]
+        errores = [p - m for p, m in ((finito(r[i]), finito(r[i + 3])) for r in antes)
+                   if p is not None and m is not None]
+        if previstos and len(errores) >= SURFACE_MIN_HOURS:
+            valor = resumen(previstos) - statistics.median(errores)
+            result[campo] = min(100.0, max(0.0, valor)) if campo == "humidity" else max(0.0, valor)
+    return result
 
 
 def has_column(connection: duckdb.DuckDBPyConnection, view: str, column: str) -> bool:

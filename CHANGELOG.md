@@ -12,6 +12,39 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 29-12-2026 — Los consejos de la noche, revisados enteros
+
+**Que fallaba.** El bloque "Que hacer esta noche" juzgaba la noche con UN cielo (la mediana) y
+la fase de la Luna. El 28-12 habia 3,8 h sin Luna a 21,75 mag/arcsec² y decia "hoy no" a la
+luminancia y al OIII. Ademas:
+
+- Planetas mal situados: `get_body(...).icrs` traslada al baricentro. Venus, 93° de error; se
+  publicaba "Venus 70°" con el planeta de dia. Tambien se dibujaban mal en la cupula.
+- Humedad, rocio y viento salian del sensor en el momento de publicar, tambien para maniana.
+- El polvo se trataba como humo (es casi neutro), el IR hablaba de bandas que un CMOS no ve, y
+  "despejado 2 h" valia para recomendar un transito de 4.
+- El viento en altura (el seeing) y el AOD salian de una fila AL AZAR entre modelos con la misma
+  etiqueta de pasada: con los mismos datos, 8,9 a 9,5 m/s segun la ejecucion, y el 29-12 cambio
+  de seeing "favorable" a "normal". 3,2 m/s de mediana entre empatados, 9 en el p90.
+
+**Que hace ahora.** Cada regla se aplica por separado a las horas con Luna y sin ella y dice
+CUANDO, con la hora de Nerpio. El titular empieza por ahi. Polvo y humo dan consejos distintos.
+Transitos y variables miran el claro seguido. Rocio, viento y humedad son la prevision de esa
+noche sin su sesgo de 30 dias (`queries.night_surface`), y el sensor solo cuenta con la noche en
+curso. El empate de modelos lo gana siempre el ECMWF (`queries.JET_ORDER`, `AOD_ORDER`).
+
+**Medido.** Error mediano en 101 noches (67 en rocio y viento): humedad, de 16 puntos (sensor de
+mediodia) a 7; margen de rocio, sesgo de +3,6 °C a error de 1,2. Desempate: 4 noches de 124
+cambian de tercil. Barrido de 56.160 noches sinteticas sin contradicciones entre filas.
+
+**Refutado, no repetir.** Usar la extincion prevista de la noche en `mag_cenit_*`: contra el
+fotometro (835 h con Luna, 409 noches) el error mediano sube de 0,189 a 0,210 mag, y con Luna
+gruesa y k >= 0,22 de 0,187 a 0,254. Se queda la k de serie.
+
+**Queda.** `targets.py` si mete la k de la hora en la luz de la Luna: con la medida de arriba,
+sospechoso, sin medir alli. Las planetarias grandes se puntuan con el filtro de Hα y emiten sobre
+todo en OIII. Ningun consejo cuenta como cambian el seeing y la transparencia dentro de la noche.
+
 ## 23-12-2026 (4) — El suelo del cielo subia solo
 
 **El fallo.** `fit_epoch_floor` mide cada dia el sesgo del modelo y se lo restaba al suelo

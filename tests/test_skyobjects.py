@@ -89,3 +89,21 @@ def test_planets_are_labelled_as_nominal_brightness():
     # Con tilde desde el 29-08-2026: el nombre sale en la web, no en un log.
     assert {p["name"] for p in planets} >= {"Venus", "Júpiter", "Marte", "Saturno"}
     assert all(p["magnitude_is_nominal"] for p in planets)
+
+
+def test_planets_are_where_an_observer_sees_them():
+    """Published coordinates, taken to the horizon as a fixed star is, must land
+    where astropy puts the planet from the site. Until 28-12-2026 they were the
+    ones seen from the solar-system barycentre: Venus 93 degrees off."""
+    from astropy.coordinates import get_body
+
+    names = {"Venus": "venus", "Júpiter": "jupiter", "Marte": "mars",
+             "Saturno": "saturn", "Mercurio": "mercury"}
+    for when in (WHEN, dt.datetime(2026, 12, 28, 23, 30, tzinfo=dt.timezone.utc)):
+        frame = AltAz(obstime=Time(when), location=location(NERPIO))
+        for planet in planet_positions(when, NERPIO):
+            seen = get_body(names[planet["name"]], Time(when),
+                            location(NERPIO)).transform_to(frame)
+            published = SkyCoord(planet["ra"] * u.deg,
+                                 planet["dec"] * u.deg).transform_to(frame)
+            assert seen.separation(published).deg < 0.1, (planet["name"], when)

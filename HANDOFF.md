@@ -2,6 +2,18 @@
 
 Estado vigente. El detalle de cada sesión anterior está en `docs/HANDOFF_HISTORICO.md` (no se lee entero: `grep -n "<etiqueta>"`).
 
+## 29-12-2026 — Consejos de la noche (noche del 28 al 29, Opus 5.6)
+
+Detalle, medidas y lo refutado: `CHANGELOG.md`, entrada del 29-12-2026. Subido a `main` con el sí de Nino
+(«si lo ves muy claro no me preguntes y súbelo a producción»). Tres pasadas de Gemini: 27 hallazgos, ciertos salvo el de
+la extinción en el cielo publicado, que la medida contra el fotómetro desmintió.
+
+Pendiente de aquí:
+- **C1** (extinción de la hora en la luz de la Luna de `targets.py`): medir contra el fotómetro si también empeora.
+- **C2** (planetarias grandes puntuadas con el filtro de Hα): pasarlas al de OIII y ver cómo cambia la lista.
+- **C3** (evolución dentro de la noche): decir si el seeing o la transparencia mejoran o empeoran con las horas.
+- **C4** (vista de Nino): los textos nuevos en `cabraspace.com/astroforecast.html`, ES y EN.
+
 ## CIERRE 23-12-2026 (PC_CABRA, Opus 5.6 coordinando; agentes opus-xhigh por petición de Nino)
 
 ### 1. Estado git

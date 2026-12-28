@@ -7,10 +7,14 @@ contradiccion sea la correcta -- el error tipico de la banda estrecha es dar por
 hecho que el OIII hereda el indulto del Halfa, y aqui no lo hereda.
 """
 
+import dataclasses
+import datetime as dt
+import re
+
 import pytest
 
 from astroweather.advice import (
-    AMBAR, ROJO, VERDE, Conditions, evaluate,
+    AMBAR, ROJO, VERDE, Conditions, _lista, evaluate, limitante,
 )
 
 LLENA = dict(moon_illumination=0.97, moon_up=True, sky_mag=17.1,
@@ -65,14 +69,34 @@ def test_a_full_moon_that_never_rises_is_not_a_problem():
     assert abajo["rgb"] == VERDE
 
 
-def test_dust_hits_the_blue_channel_and_spares_halpha():
-    luces = _luces(moon_illumination=0.1, moon_up=True, sky_mag=21.0,
-                   dust_alert=True, aod=0.31, k_total=0.34,
-                   seeing_tercile="normal", seeing_range=(1.2, 1.9))
+CALIMA = dict(dust_alert=True, aod=0.31, k_total=0.45, angstrom=0.5)
+HUMO = dict(dust_alert=False, aod=0.25, k_total=0.40, angstrom=1.5)
 
-    assert luces["oiii"] == ROJO
-    assert luces["ha"] == AMBAR       # resta, pero pasa
-    assert luces["sii"] == AMBAR
+
+def test_dust_is_neutral_and_no_filter_dodges_it():
+    """Hasta el 28-12-2026 esto exigia OIII rojo e IR verde con calima, "porque el
+    aerosol dispersa mas en azul". Eso es el HUMO: el polvo sahariano (alfa 0,4 en
+    `extinction.py`) quita casi lo mismo en todas las bandas."""
+    luces = _luces(**{**NUEVA, **CALIMA})
+
+    assert {luces[f] for f in ("rgb", "luminancia", "ha", "oiii", "sii", "dual",
+                               "ir")} == {AMBAR}
+
+
+def test_dust_does_not_leave_the_faint_families_green():
+    """Con calima el cielo esta OSCURO (el aerosol tapa tambien el fondo natural), asi
+    que la puerta de brillo sola pintaba la IFN de "condiciones de sobra"."""
+    luces = _luces(**{**NUEVA, **CALIMA})
+
+    assert luces["ifn"] == ROJO
+    assert luces["reflexion"] == luces["galaxias"] == AMBAR
+
+
+def test_smoke_is_what_punishes_the_blue():
+    fila = _fila("oiii", **{**NUEVA, **HUMO})
+
+    assert fila["luz"] == AMBAR and "humo" in fila["resumen"]
+    assert _luces(**{**NUEVA, **HUMO})["ha"] == VERDE
 
 
 def test_the_seeing_decides_the_planets_and_the_moon_does_not():
@@ -118,7 +142,7 @@ def test_every_light_carries_its_numbers():
 def test_the_equipment_warnings_only_appear_when_measured():
     """Sin sensores no se inventan avisos; con ellos, salen con su numero."""
     sin = evaluate(Conditions(**LLENA))["avisos"]
-    con = evaluate(Conditions(**{**LLENA, "dew_margin": 1.2, "wind": 9.0}))["avisos"]
+    con = evaluate(Conditions(**{**LLENA, "dew_margin": 0.6, "wind": 9.0}))["avisos"]
 
     assert sin == []
     claves = {a["clave"]: a["luz"] for a in con}
@@ -143,7 +167,7 @@ def test_every_row_is_always_present():
 
 
 def test_infrared_is_green_exactly_when_there_is_something_to_get_through():
-    """El IR gana atravesando: Luna, calima o mal seeing. Sin nada de eso su
+    """El IR gana con Luna (la calima, no: el polvo es neutro). Sin nada de eso su
     ventaja desaparece, y decir que siempre es buena idea seria vender humo."""
     from astroweather.advice import Conditions, evaluate, VERDE, AMBAR
 
@@ -152,7 +176,6 @@ def test_infrared_is_green_exactly_when_there_is_something_to_get_through():
         return next(f for f in salida["adquisicion"] if f["clave"] == "ir")["luz"]
 
     assert luz(**LLENA) == VERDE                                   # Luna alta
-    assert luz(**{**NUEVA, "dust_alert": True, "aod": 0.31}) == VERDE   # calima
     assert luz(**NUEVA) == AMBAR                                   # nada que atravesar
 
 
@@ -227,3 +250,312 @@ def test_slow_variables_survive_a_broken_night_and_fast_ones_do_not():
     assert "lentas" in fila["resumen"]
     assert _fila("variables", **NUEVA)["luz"] == VERDE
     assert _fila("variables", **LLENA)["resumen"] == "las débiles no"
+
+
+# --------------------------------------------- LA NOCHE PARTIDA POR LA LUNA ---
+UTC = dt.timezone.utc
+# La noche real del 28-12-2026: la Luna (69 %) sale a las 23:21 de Nerpio.
+PARTIDA = dict(moon_illumination=0.69, moon_up=True, moon_altitude_max=54.0,
+               sky_mag=20.12, sky_dark=21.75, sky_moon=19.06,
+               moonless=(dt.datetime(2026, 12, 28, 18, 31, tzinfo=UTC),
+                         dt.datetime(2026, 12, 28, 22, 21, tzinfo=UTC)),
+               moonless_hours=3.8, dark_hours=11.3, k_total=0.165,
+               seeing_tercile="normal", seeing_range=(1.0, 1.6), open_probability=0.9)
+
+
+def test_a_split_night_says_when_and_not_just_what():
+    """Se publico "luminancia, OIII e IFN: hoy no" con 3,8 h a 21,75 mag/arcsec²."""
+    salida = evaluate(Conditions(**PARTIDA))
+    filas = {f["clave"]: f for f in salida["adquisicion"] + salida["objetos"]}
+
+    for clave in ("rgb", "luminancia", "oiii", "galaxias", "reflexion", "ifn"):
+        assert filas[clave]["luz"] == AMBAR, clave
+        assert "19:31 a 23:21" in filas[clave]["resumen"], clave      # hora de Nerpio
+    assert filas["ha"]["luz"] == VERDE and "con Luna" in filas["ha"]["resumen"]
+    assert salida["resumen"].startswith("Sin Luna de 19:31 a 23:21")
+    assert "uminancia" not in salida["resumen"].split("Hoy no")[-1] or \
+        "Hoy no" not in salida["resumen"]
+
+
+def test_a_moonless_spell_too_short_does_not_change_the_plan():
+    corta = {**PARTIDA, "moonless_hours": 0.7}
+    assert _fila("luminancia", **corta)["luz"] == ROJO
+    assert "Sin Luna de" not in evaluate(Conditions(**corta))["resumen"]
+
+
+def test_a_night_almost_free_of_moon_is_green():
+    assert _fila("luminancia", **{**PARTIDA, "moonless_hours": 9.5})["luz"] == VERDE
+
+
+def test_the_moonless_spell_warns_when_it_is_the_cloudy_part():
+    fila = _fila("luminancia", **{**PARTIDA, "moonless_hours": 9.5,
+                                  "moonless_usable": 0.2})
+    assert fila["luz"] == AMBAR and "20 %" in fila["detalle"]
+
+
+def test_the_moon_is_not_the_limit_of_a_night_it_barely_touches():
+    assert evaluate(Conditions(**PARTIDA))["limitante"] == "luna"
+    assert evaluate(Conditions(**{**PARTIDA, "moonless_hours": 9.5}))["limitante"] is None
+
+
+@pytest.mark.parametrize("sky", [17.0, 18.0, 19.0, 19.9, 20.3, 20.65, 20.8, 21.2])
+@pytest.mark.parametrize("illumination", [0.3, 0.5, 0.6, 0.9])
+def test_galaxies_are_never_greener_than_the_luminance_they_need(sky, illumination):
+    """Publicado el 28-12-2026: galaxias verde con RGB y luminancia en ambar."""
+    luces = _luces(**{**LLENA, "moon_illumination": illumination, "sky_mag": sky})
+    orden = [VERDE, AMBAR, ROJO]
+    assert orden.index(luces["galaxias"]) >= orden.index(luces["rgb"])
+
+
+def test_crossing_one_percent_of_phase_changes_nothing():
+    """Con el corte en la fase, del 54,9 al 55,0 % cambiaban ocho filas."""
+    noche = {**LLENA, "sky_mag": 20.8}
+    assert _luces(**{**noche, "moon_illumination": 0.549}) == \
+        _luces(**{**noche, "moon_illumination": 0.551})
+
+
+def test_oiii_is_judged_through_its_filter():
+    """La misma puerta y el mismo factor que `targets`: a 18,3 aguanta, a 17,1 no."""
+    assert _fila("oiii", **{**LLENA, "sky_mag": 18.3})["luz"] == AMBAR
+    assert _fila("oiii", **{**LLENA, "sky_mag": 17.1})["luz"] == ROJO
+
+
+def test_the_time_penalty_is_the_ratio_of_backgrounds():
+    """20,1 contra 21,7 son 1,6 mag: 10^(0,4 * 1,6) = 4,4 veces."""
+    fila = _fila("luminancia", **{**LLENA, "sky_mag": 20.1})
+    assert re.search(r"unas 4\b", fila["detalle"])
+    assert "Apilar no" not in fila["detalle"]
+
+
+# --------------------------------------------------------- CLAROS Y OBJETIVOS ---
+def test_two_clear_hours_are_not_a_night_for_a_transit():
+    """`open_probability` es la mejor ventana de 2 h: con 0,85 y nueve horas cubiertas
+    salia "cielo estable, noche para una curva"."""
+    corta = {**NUEVA, "clear_run_hours": 2.0}
+    assert _fila("transitos", **corta)["luz"] == ROJO
+    assert _fila("variables", **corta)["luz"] == AMBAR
+    assert _fila("fotometria", **corta)["luz"] == AMBAR
+    assert _fila("transitos", **{**NUEVA, "clear_run_hours": 8.0})["luz"] == VERDE
+
+
+def test_a_closed_night_raises_the_cloud_warning_to_red():
+    avisos = {a["clave"]: a["luz"]
+              for a in evaluate(Conditions(**{**NUEVA, "open_probability": 0.1}))["avisos"]}
+    assert avisos["nubes"] == ROJO
+
+
+def test_planetary_imaging_needs_something_to_point_at():
+    """El titular decia a la vez "adelante con planetaria" y "hoy no: planetas"."""
+    nada = {**LLENA, "moon_altitude_max": 12.0, "planets_up": ()}
+    luces = _luces(**nada)
+    assert luces["planetaria"] == luces["planetas"] == ROJO
+    # Una Luna nueva alta no es un objetivo.
+    assert _luces(**{**nada, "moon_altitude_max": 60.0,
+                     "moon_illumination": 0.01})["planetas"] == ROJO
+
+
+def test_planetary_nebulae_follow_oiii():
+    assert _luces(**LLENA)["oiii"] == ROJO
+    assert _luces(**LLENA)["planetarias"] == AMBAR
+
+
+def test_planets_are_named_in_english_and_with_their_hour():
+    fila = _fila("planetas", **{**LLENA, "planets_up": (
+        ("Júpiter", 65.0, dt.datetime(2026, 12, 29, 3, 10, tzinfo=UTC)),)})
+    assert "Júpiter (65° a las 04:10)" in fila["detalle"]
+    assert "Jupiter (65° at 04:10)" in fila["detalle_en"]
+
+
+def test_infrared_talks_about_what_a_silicon_sensor_sees():
+    for noche in (LLENA, NUEVA, {**NUEVA, "humidity": 95.0}, {**NUEVA, **CALIMA}):
+        detalle = _fila("ir", **noche)["detalle"]
+        assert "banda J" not in detalle and "filtro llega" not in detalle
+
+
+def test_every_condition_has_a_consumer():
+    """Un campo que nadie lee es un dato que se calcula para nada, o un nombre mal
+    escrito en quien lo rellena."""
+    import inspect
+    from astroweather import advice
+    fuente = inspect.getsource(advice)
+    for campo in dataclasses.fields(Conditions):
+        assert re.search(rf"\b(?:c|self)\.{campo.name}\b", fuente), campo.name
+
+
+@pytest.mark.parametrize("humidity", [70.0, 85.0, 95.0])
+def test_filter_and_object_agree_on_humidity(humidity):
+    luces = _luces(**{**NUEVA, "humidity": humidity})
+    assert luces["luminancia"] == luces["ifn"] == luces["galaxias"]
+    assert luces["luminancia"] == (AMBAR if humidity > 92 else VERDE)
+
+
+def test_the_plan_names_only_what_the_moon_forbids():
+    """Con once nombres el titular no se leia: los que solo mejoran van en su fila."""
+    plan = evaluate(Conditions(**PARTIDA))["resumen"].split(".")[0]
+    assert "OIII" in plan and "Luminancia" in plan and "galaxias" in plan
+    assert "cúmulos" not in plan and "Fotometría" not in plan
+
+
+def test_with_smoke_the_dark_hours_are_not_sold_to_the_blue():
+    """05-10-2026: RGB y OIII en ambar por el humo, y el Hα mandaba darles la noche."""
+    luces = _luces(**{**NUEVA, **HUMO})
+    assert (luces["ha"], luces["sii"], luces["dual"]) == (VERDE, VERDE, AMBAR)
+    for clave in ("ha", "sii"):
+        detalle = _fila(clave, **{**NUEVA, **HUMO})["detalle"]
+        assert "banda ancha" not in detalle
+
+
+def test_a_red_ifn_does_not_say_go_ahead_with_the_bright():
+    fila = _fila("ifn", **{**NUEVA, **HUMO})
+    assert fila["luz"] == ROJO and "sí." not in fila["detalle"]
+    assert "yes." not in fila["detalle_en"]
+
+
+def test_the_list_says_e_before_an_i():
+    assert _lista(["galaxias", "IFN"]) == "galaxias e IFN"
+    assert _lista(["galaxias", "cúmulos"]) == "galaxias y cúmulos"
+    assert _lista(["a", "IFN"], en=True) == "a and IFN"
+
+
+POLVO_CALLADO = dict(k_total=0.294, dust_alert=False, angstrom=0.48)
+
+
+def _partida(horas_sin, oscuras=11.0, **kw):
+    """Noche que empieza sin Luna y la tiene fuerte el resto."""
+    desde = dt.datetime(2026, 12, 28, 18, 30, tzinfo=dt.timezone.utc)
+    return {**NUEVA, "moon_illumination": 0.70, "moon_up": True, "sky_mag": 21.7,
+            "sky_dark": 21.75, "sky_moon": 19.1, "dark_hours": oscuras,
+            "moonless": (desde, desde + dt.timedelta(hours=horas_sin)),
+            "moonless_hours": horas_sin, **kw}
+
+
+@pytest.mark.parametrize("extra", [
+    HUMO, POLVO_CALLADO, dict(humidity=95.0),
+    dict(moon_up=True, moon_illumination=0.35, sky_mag=21.0)])
+def test_dual_band_is_never_greener_than_its_weak_channel(extra):
+    luces = _luces(**{**NUEVA, **extra})
+    assert luces["oiii"] == AMBAR and luces["dual"] == AMBAR
+
+
+def test_dust_below_the_alert_is_still_dust():
+    """AOD 0,14 casi todo polvo: la alerta (0,15) calla y se escribia "humo, no polvo"."""
+    for clave in ("rgb", "oiii", "planetarias", "emision", "dual"):
+        fila = _fila(clave, **{**NUEVA, **POLVO_CALLADO})
+        assert fila["luz"] == AMBAR, clave
+        assert "humo" not in fila["detalle"] and "haze" not in fila["detalle_en"], clave
+
+
+def test_a_thin_crescent_does_not_touch_the_ifn():
+    luces = _luces(**{**NUEVA, "moon_up": True, "moon_illumination": 0.05, "sky_mag": 21.7})
+    assert luces["ifn"] == luces["reflexion"] == VERDE
+
+
+@pytest.mark.parametrize("horas", [0.0, 1.0])
+def test_an_empty_moonless_spell_is_never_announced(horas):
+    for f in evaluate(Conditions(**_partida(horas)))["adquisicion"]:
+        assert "Sin Luna de" not in f["detalle"], f["clave"]
+
+
+def test_infrared_says_when_and_yields_when_the_moon_hardly_shows():
+    assert _fila("ir", **_partida(5.0))["resumen"] == "para las horas con Luna"
+    assert _fila("ir", **_partida(9.5))["luz"] == AMBAR
+
+
+def test_the_limiting_factor_does_not_jump_at_half_the_night():
+    """La mediana de toda la noche pasa de 19,1 a 21,75 al cruzar la mitad."""
+    for horas in (5.4, 5.6, 6.0):
+        c = Conditions(**_partida(horas, seeing_tercile="desfavorable"))
+        assert limitante(c) == "luna", horas
+
+
+def test_the_clear_spell_quoted_for_the_moonless_hours_falls_inside_them():
+    """28-12-2026: "SIN LUNA, de 19:31 a 23:21: el claro va de 22:00 a 06:50"."""
+    base = _partida(8.0, oscuras=11.0)
+    desde = base["moonless"][0]
+    claro = (desde + dt.timedelta(hours=1), desde + dt.timedelta(hours=11))
+    sin = Conditions(**base, clear_run=claro, clear_run_hours=10.0).sin_luna()
+    assert sin.clear_run == (claro[0], base["moonless"][1])
+    fuera = (desde + dt.timedelta(hours=9), desde + dt.timedelta(hours=11))
+    sin = Conditions(**base, clear_run=fuera, clear_run_hours=2.0).sin_luna()
+    assert sin.clear_run is None
+
+
+def test_the_moonless_half_never_quotes_the_phase_of_the_moon():
+    for f in evaluate(Conditions(**_partida(5.0)))["adquisicion"]:
+        sin = f["detalle"].partition("SIN LUNA")[2].partition("CON LUNA")[0]
+        assert "70 %" not in sin, f["clave"]
+
+
+@pytest.mark.parametrize("sky,moon", [(21.3, 0.26), (20.9, 0.35), (20.3, 0.5), (19.0, 0.7)])
+def test_technique_and_family_give_the_same_light_under_the_moon(sky, moon):
+    fila = {**NUEVA, "moon_up": True, "moon_illumination": moon, "sky_mag": sky}
+    luces = _luces(**fila)
+    assert luces["luminancia"] == luces["reflexion"] and luces["rgb"] == luces["galaxias"]
+    for clave in ("rgb", "luminancia"):
+        assert "sin Luna que" not in _fila(clave, **fila)["detalle"]
+
+
+def test_a_moon_that_costs_nothing_is_not_the_limit():
+    c = Conditions(**{**NUEVA, "moon_up": True, "moon_illumination": 0.26, "sky_mag": 21.6})
+    assert limitante(c) is None
+    assert limitante(dataclasses.replace(c, sky_mag=21.3)) == "luna"
+
+
+def test_an_unknown_extinction_is_not_printed_as_a_question_mark():
+    assert "k=?" not in _fila("oiii", **{**NUEVA, "k_total": None})["detalle"]
+
+
+@pytest.mark.parametrize("aire", [HUMO, POLVO_CALLADO, dict(k_total=0.45, dust_alert=True)])
+def test_emission_is_never_a_no_while_halpha_works(aire):
+    """Luna llena y humo: "Adelante con Hα... Hoy no: nebulosas de emisión"."""
+    luces = _luces(**{**LLENA, **aire})
+    assert luces["oiii"] == ROJO and luces["emision"] == AMBAR
+
+
+@pytest.mark.parametrize("horas,oscuras", [(2.8, 5.3), (2.5, 11.3)])
+def test_a_clear_night_never_mentions_cloud_because_of_the_moon(horas, oscuras):
+    base = _partida(horas, oscuras=oscuras)
+    desde = base["moonless"][0]
+    base.update(clear_run=(desde, desde + dt.timedelta(hours=oscuras)), clear_run_hours=oscuras)
+    for clave in ("fotometria", "variables"):
+        fila = _fila(clave, **base)
+        assert "claro seguido" not in fila["detalle"], clave
+        assert fila["resumen"].startswith("sin Luna"), clave
+
+
+def test_dust_is_not_charged_with_the_clean_air():
+    """k = 0,45 son 0,13 de aire limpio y 0,32 de polvo: 25 %, no 34."""
+    assert "25 %" in _fila("rgb", **{**NUEVA, "k_total": 0.45, "dust_alert": True})["detalle"]
+
+
+def test_luminance_has_no_blue_channel_to_advise_about():
+    for aire in (HUMO, dict(k_total=0.45, dust_alert=True)):
+        fila = _fila("luminancia", **{**NUEVA, **aire})
+        assert "canal azul" not in fila["detalle"] and "calibra" not in fila["detalle"]
+        assert "Luna" not in fila["detalle"]
+
+
+def test_the_headline_does_not_reserve_a_cloudy_spell():
+    resumen = evaluate(Conditions(**_partida(3.8, moonless_usable=0.10)))
+    assert "nublado (10 %" in resumen["resumen"] and "resérvalo" not in resumen["resumen"]
+    assert "cloudy (10 %" in resumen["resumen_en"]
+
+
+def test_a_red_light_shows_the_decimal_that_explains_it():
+    """20-08-2026: "pide 20.9 y hay 20.9", en rojo."""
+    noche = {**NUEVA, "moon_up": True, "moon_illumination": 0.57, "sky_mag": 20.86}
+    assert _fila("reflexion", **noche)["resumen"] == "pide 20.9 y hay 20.86"
+    assert "20.86" in _fila("luminancia", **noche)["detalle"]
+
+
+@pytest.mark.parametrize("empieza,espera", [(2.4, "(1.4 h"), (6.0, "ningún claro")])
+def test_a_short_clear_spell_is_not_sold_as_a_long_series(empieza, espera):
+    """28-12-2026: "el claro va de 22:00 a 23:21 (1,4 h). Es la noche de las series"."""
+    base = _partida(3.8)
+    desde = base["moonless"][0]
+    base.update(clear_run=(desde + dt.timedelta(hours=empieza), desde + dt.timedelta(hours=11)),
+                clear_run_hours=11 - empieza)
+    for clave in ("variables", "fotometria"):
+        detalle = _fila(clave, **base)["detalle"]
+        assert espera in detalle, clave
+        assert "series continuas" not in detalle and "Sin nubes a ratos" not in detalle, clave
