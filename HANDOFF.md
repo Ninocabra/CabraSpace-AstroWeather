@@ -5,8 +5,9 @@ Estado vigente. El detalle de cada sesión anterior está en `docs/HANDOFF_HISTO
 ## 29-12-2026 — Consejos de la noche (noche del 28 al 29, Opus 5.6)
 
 Detalle, medidas y lo refutado: `CHANGELOG.md`, entrada del 29-12-2026. Subido a `main` con el sí de Nino
-(«si lo ves muy claro no me preguntes y súbelo a producción»). Tres pasadas de Gemini: 27 hallazgos, ciertos salvo el de
-la extinción en el cielo publicado, que la medida contra el fotómetro desmintió.
+(«si lo ves muy claro no me preguntes y súbelo a producción»). Cuatro pasadas de Gemini: 31 hallazgos, ciertos salvo
+el de la extinción en el cielo publicado, que la medida contra el fotómetro desmintió. Uno, sin tocar: con 0 h de noche
+astronómica las series saldrían en verde; en Nerpio no puede pasar.
 
 Pendiente de aquí:
 - **C1** (extinción de la hora en la luz de la Luna de `targets.py`): medir contra el fotómetro si también empeora.

@@ -83,6 +83,8 @@ CIELO_SIN_LUNA = 21.7
 # Rato sin Luna a partir del cual merece la pena cambiar el plan (h), y fraccion de la
 # noche a partir de la cual la Luna ya no es lo que la define. Son criterio, no medida.
 VENTANA_MIN_H = 1.5
+# Un claro mas corto que esto no es un claro: al partir la noche salian de dos minutos.
+CLARO_MIN_H = 1.0
 VENTANA_CASI_TODA = 0.75
 # Bloque seguido que pide un transito corto con su linea base (2 h + 1 h por lado).
 TRANSITO_MIN_H = 4.0
@@ -211,6 +213,10 @@ class Conditions:
         # Sin tramo: o no se sabe, o el claro de la noche cae entero fuera de este.
         return self.dark_hours if self.clear_run_hours is None or self.moon_up else 0.0
 
+    @property
+    def sin_claro(self) -> bool:
+        return bool(self.dark_hours) and self.horas_claras < CLARO_MIN_H
+
     def con_luna(self) -> "Conditions":
         return replace(self, moonless=None, sky_mag=self.sky_moon)
 
@@ -230,7 +236,10 @@ class Conditions:
     def cielo_contra(self, gate: float) -> str:
         """El fondo, con el decimal que haga falta para que se vea que no llega: con uno,
         20,85 contra 20,9 salia "pide 20.9 y hay 20.9"."""
-        return self.cielo(2 if self.cielo() == f"{gate:.1f}" else 1)
+        if self.sky_mag is None or self.cielo() != f"{gate:.1f}":
+            return self.cielo()
+        # Hacia abajo: 20,896 redondeado volvia a dar 20.90.
+        return f"{math.floor(self.sky_mag * 100 + 1e-6) / 100:.2f}"
 
     def aod_txt(self) -> str:
         return f"{self.aod:.3f}" if self.aod is not None else "?"
@@ -279,7 +288,8 @@ def _tramo(c: Conditions, en: bool = False) -> str:
             f"{_hora(desde)} a {_hora(hasta)}")
 
 
-def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False) -> dict:
+def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False,
+              mira_el_claro: bool = False) -> dict:
     """La misma regla, aplicada por separado a las horas con Luna y sin ella.
 
     Hasta el 28-12-2026 toda la noche se juzgaba con UN fondo (la mediana) y la fase.
@@ -304,6 +314,10 @@ def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False) -> dict:
                 "detalle_en": f"No Moon from {tramo_en}: those hours are worth more on "
                               f"broadband and OIII. The rest of the night, this. "
                               f"{con['detalle_en']}"}
+    if (mira_el_claro and ORDEN[sin["luz"]] >= ORDEN[con["luz"]]
+            and c.sin_luna().clear_run != c.clear_run):
+        # El claro se ha recortado y no se gana nada: que hable el de la noche entera.
+        return con
     if sin["luz"] == con["luz"]:
         # Misma luz: que hable la parte larga de la noche.
         return sin if c.dark_hours and c.moonless_hours > c.dark_hours / 2 else con
@@ -900,7 +914,7 @@ def _fotometria(c: Conditions) -> dict:
                      defocus to lengthen the exposures without saturating, and do not
                      measure low. It is a hint, not a measurement: nothing here
                      forecasts scintillation directly.""")
-    if c.dark_hours and c.horas_claras == 0.0:
+    if c.sin_claro:
         return _fila("fotometria", "Fotometría", AMBAR, "entre nubes",
                      f"""{_claro(c)} Las nubes finas cambian la extinción de una toma a otra:
                      mide solo lo que se resuelve con pocas tomas y comparativas en el mismo
@@ -1206,7 +1220,7 @@ def _planetarias_obj(c: Conditions) -> dict:
 
 def _claro(c: Conditions, en: bool = False) -> str:
     """El bloque seguido con el que se puede contar, con sus horas si se saben."""
-    if c.clear_run is None and c.horas_claras == 0.0 and c.dark_hours:
+    if c.sin_claro:
         return ("No long clear spell is expected in these hours." if en else
                 "En estas horas no se espera ningún claro largo.")
     if c.clear_run is None:
@@ -1370,7 +1384,7 @@ def _variables(c: Conditions) -> dict:
                      comparison stars are of similar colour; to report in a standard
                      system (as the AAVSO asks) do not use transformation coefficients
                      derived on this sky, nor use this sky to derive them.""")
-    if c.dark_hours and c.horas_claras == 0.0:
+    if c.sin_claro:
         return _fila("variables", "Estrellas variables", AMBAR, "solo las lentas",
                      f"""{_claro(c)} A una Mira o una semirregular le basta un punto por
                      noche: aprovecha un hueco para las lentas y deja las series.""",
@@ -1414,7 +1428,8 @@ def evaluate(conditions: Conditions) -> dict:
                                             SKY_GATE["bajo_contraste"])),
         _por_luna(c, _halfa, mejor_con_luna=True), _por_luna(c, _oiii),
         _por_luna(c, _sii, mejor_con_luna=True), _por_luna(c, _dual),
-        _por_luna(c, _infrarrojo, mejor_con_luna=True), _planetaria(c), _por_luna(c, _fotometria),
+        _por_luna(c, _infrarrojo, mejor_con_luna=True), _planetaria(c), _por_luna(
+            c, _fotometria, mira_el_claro=True),
     ]
     objetos = [
         _por_luna(c, lambda x: _familia(x, "galaxias", "Galaxias", "normal")),
@@ -1428,7 +1443,7 @@ def evaluate(conditions: Conditions) -> dict:
         _planetas(c),
         _por_luna(c, _ifn),
         _transitos(c),
-        _por_luna(c, _variables),
+        _por_luna(c, _variables, mira_el_claro=True),
     ]
     return {"adquisicion": adquisicion, "objetos": objetos,
             "avisos": _avisos(c), "limitante": limitante(c),

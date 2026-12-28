@@ -546,6 +546,7 @@ def test_a_red_light_shows_the_decimal_that_explains_it():
     noche = {**NUEVA, "moon_up": True, "moon_illumination": 0.57, "sky_mag": 20.86}
     assert _fila("reflexion", **noche)["resumen"] == "pide 20.9 y hay 20.86"
     assert "20.86" in _fila("luminancia", **noche)["detalle"]
+    assert _fila("reflexion", **{**noche, "sky_mag": 20.896})["resumen"] == "pide 20.9 y hay 20.89"
 
 
 def test_a_short_clear_spell_is_not_sold_as_a_long_series():
@@ -563,6 +564,25 @@ def test_a_short_clear_spell_is_not_sold_as_a_long_series():
 def test_no_clear_spell_is_never_a_green_light():
     """Sin claro en las horas sin Luna, fotometria decia "estable, y esta noche lo parece"."""
     from astroweather.advice import _fotometria, _variables
-    noche = Conditions(**{**NUEVA, "dark_hours": 3.8, "clear_run": None, "clear_run_hours": 5.0})
-    for fila in (_fotometria(noche), _variables(noche)):
-        assert fila["luz"] == AMBAR and "ningún claro" in fila["detalle"], fila
+    ocaso = dt.datetime(2026, 12, 28, 18, 30, tzinfo=dt.timezone.utc)
+    for claro in (None, (ocaso, ocaso + dt.timedelta(minutes=2))):
+        noche = Conditions(**{**NUEVA, "dark_hours": 3.8, "clear_run": claro,
+                              "clear_run_hours": 5.0})
+        for fila in (_fotometria(noche), _variables(noche)):
+            assert fila["luz"] == AMBAR and "ningún claro" in fila["detalle"], fila
+
+
+@pytest.mark.parametrize("fase", [0.10, 0.26])
+@pytest.mark.parametrize("sin_luna,hasta", [((2.5, 11.0), 4.5), ((3.2, 11.5), 3.2)])
+def test_a_harmless_moon_does_not_shorten_the_clear_spell(fase, sin_luna, hasta):
+    """Una Luna que no molesta partia la noche y el claro de 4,5 h se publicaba de 2."""
+    ocaso = dt.datetime(2026, 12, 28, 18, 30, tzinfo=dt.timezone.utc)
+    mas = lambda h: ocaso + dt.timedelta(hours=h)
+    noche = {**NUEVA, "moon_illumination": fase, "moon_up": True, "sky_mag": 21.7,
+             "sky_dark": 21.75, "sky_moon": 21.6, "dark_hours": 11.5,
+             "moonless": (mas(sin_luna[0]), mas(sin_luna[1])),
+             "moonless_hours": sin_luna[1] - sin_luna[0],
+             "clear_run": (ocaso, mas(hasta)), "clear_run_hours": hasta}
+    for clave in ("variables", "fotometria"):
+        fila = _fila(clave, **noche)
+        assert fila["luz"] == VERDE and f"({hasta:.1f} h" in fila["detalle"], fila
