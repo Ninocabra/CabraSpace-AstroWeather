@@ -85,6 +85,8 @@ CIELO_SIN_LUNA = 21.7
 VENTANA_MIN_H = 1.5
 # Un claro mas corto que esto no es un claro: al partir la noche salian de dos minutos.
 CLARO_MIN_H = 1.0
+# Por debajo de esto no hay plan corto que valga: se dice que no se cuente con la noche.
+NOCHE_PERDIDA = 0.15
 VENTANA_CASI_TODA = 0.75
 # Bloque seguido que pide un transito corto con su linea base (2 h + 1 h por lado).
 TRANSITO_MIN_H = 4.0
@@ -1661,16 +1663,24 @@ def _titular(c: Conditions, adquisicion: list, objetos: list,
     """
     en = lang == "en"
     campo = "etiqueta_en" if en else "etiqueta"
-    if c.open_probability is not None and c.open_probability < 0.5:
-        pct = f"{c.open_probability*100:.0f}"
-        if en:
-            return (f"Unreliable night ({pct} % chance it is usable): "
-                    f"short plan and short exposures.")
-        return (f"Noche poco fiable ({pct} % de que sea "
-                f"utilizable): plan corto y tomas cortas.")
-
     def nombres(filas):
         return [f[campo] if f in adquisicion else _minuscula(f[campo]) for f in filas]
+
+    if c.open_probability is not None and c.open_probability < 0.5:
+        pct = f"{c.open_probability*100:.0f}"
+        perdida = c.open_probability < NOCHE_PERDIDA
+        verdes = [f for f in adquisicion if f["luz"] == VERDE]
+        si_abre = ""
+        if verdes:
+            si_abre = (f" If it opens for a while: {_lista(nombres(verdes), en)}." if en else
+                       f" Si abre un rato: {_lista(nombres(verdes))}.")
+        if en:
+            return ((f"Do not count on tonight ({pct} % chance it is usable)." if perdida else
+                     f"Unreliable night ({pct} % chance it is usable): "
+                     f"short plan and short exposures.") + si_abre)
+        return ((f"No cuentes con esta noche ({pct} % de que sea utilizable)." if perdida else
+                 f"Noche poco fiable ({pct} % de que sea "
+                 f"utilizable): plan corto y tomas cortas.") + si_abre)
 
     todas = adquisicion + objetos
     ventana = [f for f in todas

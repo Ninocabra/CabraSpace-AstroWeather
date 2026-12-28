@@ -33,6 +33,9 @@ Transitos y variables miran el claro seguido. Rocio, viento y humedad son la pre
 noche sin su sesgo de 30 dias (`queries.night_surface`), y el sensor solo cuenta con la noche en
 curso. El empate de modelos lo gana siempre el ECMWF (`queries.JET_ORDER`, `AOD_ORDER`).
 
+Noche nublada: por debajo del 15 % (`NOCHE_PERDIDA`) dice que no se cuente con ella, y nombra que tirar si
+abre un rato; antes, "plan corto y tomas cortas" con un 0 %.
+
 **Medido.** Error mediano en 101 noches (67 en rocio y viento): humedad, de 16 puntos (sensor de
 mediodia) a 7; margen de rocio, sesgo de +3,6 °C a error de 1,2. Desempate: 4 noches de 124
 cambian de tercil. Barrido de 56.160 noches sinteticas sin contradicciones entre filas.

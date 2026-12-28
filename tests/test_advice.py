@@ -586,3 +586,14 @@ def test_a_harmless_moon_does_not_shorten_the_clear_spell(fase, sin_luna, hasta)
     for clave in ("variables", "fotometria"):
         fila = _fila(clave, **noche)
         assert fila["luz"] == VERDE and f"({hasta:.1f} h" in fila["detalle"], fila
+
+
+def test_a_cloudy_headline_says_whether_to_bother_and_with_what():
+    """24-11-2026: con un 0 % decia "plan corto y tomas cortas"."""
+    noche = {**NUEVA, "moon_up": True, "moon_illumination": 1.0, "sky_mag": 16.6}
+    perdida = evaluate(Conditions(**{**noche, "open_probability": 0.0}))["resumen"]
+    dudosa = evaluate(Conditions(**{**noche, "open_probability": 0.35}))["resumen"]
+    assert perdida.startswith("No cuentes con esta noche (0 %") and "plan corto" not in perdida
+    assert "plan corto" in dudosa
+    for titular in (perdida, dudosa):
+        assert "Si abre un rato: Hα" in titular and "Luminancia" not in titular
