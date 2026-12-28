@@ -548,14 +548,21 @@ def test_a_red_light_shows_the_decimal_that_explains_it():
     assert "20.86" in _fila("luminancia", **noche)["detalle"]
 
 
-@pytest.mark.parametrize("empieza,espera", [(2.4, "(1.4 h"), (6.0, "ningún claro")])
-def test_a_short_clear_spell_is_not_sold_as_a_long_series(empieza, espera):
+def test_a_short_clear_spell_is_not_sold_as_a_long_series():
     """28-12-2026: "el claro va de 22:00 a 23:21 (1,4 h). Es la noche de las series"."""
     base = _partida(3.8)
     desde = base["moonless"][0]
-    base.update(clear_run=(desde + dt.timedelta(hours=empieza), desde + dt.timedelta(hours=11)),
-                clear_run_hours=11 - empieza)
+    base.update(clear_run=(desde + dt.timedelta(hours=2.4), desde + dt.timedelta(hours=11)),
+                clear_run_hours=8.6)
     for clave in ("variables", "fotometria"):
         detalle = _fila(clave, **base)["detalle"]
-        assert espera in detalle, clave
+        assert "(1.4 h" in detalle, clave
         assert "series continuas" not in detalle and "Sin nubes a ratos" not in detalle, clave
+
+
+def test_no_clear_spell_is_never_a_green_light():
+    """Sin claro en las horas sin Luna, fotometria decia "estable, y esta noche lo parece"."""
+    from astroweather.advice import _fotometria, _variables
+    noche = Conditions(**{**NUEVA, "dark_hours": 3.8, "clear_run": None, "clear_run_hours": 5.0})
+    for fila in (_fotometria(noche), _variables(noche)):
+        assert fila["luz"] == AMBAR and "ningún claro" in fila["detalle"], fila

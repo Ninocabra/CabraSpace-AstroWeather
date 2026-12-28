@@ -900,6 +900,16 @@ def _fotometria(c: Conditions) -> dict:
                      defocus to lengthen the exposures without saturating, and do not
                      measure low. It is a hint, not a measurement: nothing here
                      forecasts scintillation directly.""")
+    if c.dark_hours and c.horas_claras == 0.0:
+        return _fila("fotometria", "Fotometría", AMBAR, "entre nubes",
+                     f"""{_claro(c)} Las nubes finas cambian la extinción de una toma a otra:
+                     mide solo lo que se resuelve con pocas tomas y comparativas en el mismo
+                     campo, y tira las que pierdan luz.""",
+                     en_resumen="between clouds",
+                     en_detalle=f"""{_claro(c, True)} Thin cloud changes the extinction from
+                     one frame to the next: measure only what a few frames can settle, with
+                     comparison stars in the same field, and drop the ones that lose
+                     light.""")
     return _fila("fotometria", "Fotometría", VERDE, "adelante",
                  f"""{_claro(c) + ' Sin' if c.horas_claras < 0.75 * c.dark_hours
                  else 'Sin nubes a ratos, sin'} calima ({'k=' + c.k_txt() if c.k_total
@@ -1360,6 +1370,13 @@ def _variables(c: Conditions) -> dict:
                      comparison stars are of similar colour; to report in a standard
                      system (as the AAVSO asks) do not use transformation coefficients
                      derived on this sky, nor use this sky to derive them.""")
+    if c.dark_hours and c.horas_claras == 0.0:
+        return _fila("variables", "Estrellas variables", AMBAR, "solo las lentas",
+                     f"""{_claro(c)} A una Mira o una semirregular le basta un punto por
+                     noche: aprovecha un hueco para las lentas y deja las series.""",
+                     en_resumen="slow ones only",
+                     en_detalle=f"""{_claro(c, True)} A Mira or a semiregular needs one point
+                     per night: use a gap for the slow ones and leave the series.""")
     if c.dark_hours and c.horas_claras < 3.0:
         return _fila("variables", "Estrellas variables", VERDE, "las débiles",
                      f"""{_claro(c)} No da para una serie larga, pero sí para las débiles: una
