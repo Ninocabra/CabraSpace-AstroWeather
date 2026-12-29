@@ -12,13 +12,14 @@ import numpy as np
 import pytest
 
 from astroweather.advice import _con_filtro
-from astroweather.catalog import _clase, _crudo, catalogo_completo
+from astroweather.catalog import (_alias, _clase, _crudo, catalogo_completo,
+                                  designacion)
 from astroweather.ephem import moon_positions, night_for
 from astroweather.extinction import evaluate, k_at_wavelength
 from astroweather.seeing import integrate
 from astroweather.site import NERPIO
-from astroweather.targets import (NARROWBAND_FILTERS, NARROWBAND_REFERENCE,
-                                  Target, evaluate_night)
+from astroweather.targets import (CATALOGUE, NARROWBAND_FILTERS,
+                                  NARROWBAND_REFERENCE, Target, evaluate_night)
 
 UTC = dt.timezone.utc
 LUNA_LLENA = dt.datetime(2026, 8, 27, tzinfo=UTC)
@@ -42,7 +43,7 @@ def test_las_planetarias_de_banda_estrecha_van_en_oiii_y_nadie_mas():
     por_tipo = {t.name: t for t in catalogo_completo()}
     estrechas = [t for t in por_tipo.values() if t.difficulty == "narrowband"]
     planetarias = [t for t in estrechas if t.kind in ("planetary", "nebulosa planetaria")]
-    assert {"NGC 7293 (Helix)", "NGC 0246", "NGC 1360", "NGC 1514",
+    assert {"NGC 7293 (Helix)", "M27 (Dumbbell)", "M97 (Lechuza)", "NGC 0246", "NGC 1360", "NGC 1514",
             "NGC 2371"} <= {t.name for t in planetarias}
     assert {t.line_filter for t in planetarias} == {"OIII"}
     resto = [t for t in estrechas if t not in planetarias]
@@ -51,13 +52,42 @@ def test_las_planetarias_de_banda_estrecha_van_en_oiii_y_nadie_mas():
 
 
 def test_las_que_no_son_de_banda_estrecha_siguen_sin_filtro():
-    """Las pequenias (y M27, M57 y M97, curadas) no llevan filtro: no cambian."""
+    """Las pequenias, y M57 entre las curadas, no llevan filtro: no cambian."""
     pequena = next(o for o in _crudo() if o["t"] == "PN" and o.get("maj", 9) < 2
                    and _clase(o)[0] != "narrowband")
     assert _clase(pequena) == ("compacto_resolucion", 1.0)
     sin_filtro = [t for t in catalogo_completo() if t.difficulty != "narrowband"]
     assert all(t.filter_factor == 1.0 and t.wavelength_nm is None for t in sin_filtro)
-    assert {"M27 (Dumbbell)", "M57 (Anillo)", "M97 (Lechuza)"} <= {t.name for t in sin_filtro}
+    m57 = next(t for t in sin_filtro if t.name == "M57 (Anillo)")
+    assert (m57.difficulty, m57.alpha) == ("compacto_resolucion", 1.0)
+
+
+def test_las_planetarias_curadas_siguen_la_regla_de_su_tamanio():
+    """M27 y M97 iban a mano y sin filtro: pasan de 2' y les toca lo que al resto."""
+    por_designacion = {designacion(_alias(o)[0]): o for o in _crudo() if o["t"] == "PN"}
+    vistas = {}
+    for t in CATALOGUE:
+        if t.kind == "planetary":
+            ficha = next(por_designacion[d] for d in map(designacion, (t.name, *t.aliases))
+                         if d in por_designacion)
+            assert (t.difficulty, t.alpha) == _clase(ficha), t.name
+            vistas[t.name] = t.filter_factor
+    assert vistas == {"M57 (Anillo)": 1.0,
+                      **dict.fromkeys(("M27 (Dumbbell)", "M97 (Lechuza)", "NGC 7293 (Helix)"),
+                                      NARROWBAND_FILTERS["OIII"])}
+
+
+def test_m27_y_m97_rinden_mas_que_sin_filtro_y_menos_que_en_ha_con_luna():
+    # Primeros de abril, Luna al 86 %: suben las dos.
+    dia = dt.datetime(2026, 4, 5, tzinfo=UTC)
+    como_iban = {"M27 (Dumbbell)": ("normal", 0.5),
+                 "M97 (Lechuza)": ("compacto_resolucion", 1.0)}
+    for nombre, (clase, alpha) in como_iban.items():
+        t = next(t for t in CATALOGUE if t.name == nombre)
+        _, r = _puntua(dia, t, replace(t, name="Ha", line_filter=NARROWBAND_REFERENCE),
+                       replace(t, name="sin filtro", difficulty=clase, alpha=alpha))
+        assert r["sin filtro"].q_conditional < r[nombre].q_conditional < r["Ha"].q_conditional
+        assert "h equivalentes en OIII" in r[nombre].reason
 
 
 def test_el_cielo_de_la_planetaria_es_el_del_filtro_de_oiii():

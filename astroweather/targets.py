@@ -96,7 +96,8 @@ NARROWBAND_FILTERS = {
 # LAS PLANETARIAS GRANDES, NO (29-12-2026, C2): su linea fuerte es el OIII (5007 vale
 # 3,8 veces el Ha en NGC 1514, arXiv:2105.01495; 1,8 en Helix, 2602.10072), asi que llevan
 # `Target.line_filter = "OIII"`. Con el de Ha la lista las recomendaba bajo la Luna
-# llena mientras los consejos de la misma noche decian "otra noche".
+# llena mientras los consejos de la misma noche decian "otra noche". M27 y M97, curadas,
+# iban sin filtro: desde ese dia siguen la regla de las de 2' o mas (`catalog._clase`).
 NARROWBAND_REFERENCE = "Ha 3nm"
 PLANETARY_FILTER = "OIII"
 # Longitud de onda con la que se lleva la k de V a la linea del filtro. Solo OIII:
@@ -251,8 +252,9 @@ CATALOGUE = [
     Target("M13", 250.42, 36.46, "cluster", 0.5, "normal",
            "poco exigente: buen plan de noche mediocre",
            aliases=("Hercules Cluster", "Great Globular", "NGC 6205",)),
-    Target("M27 (Dumbbell)", 299.90, 22.72, "planetary", 0.5, "normal", "",
-           aliases=("Dumbbell Nebula", "Pesa", "NGC 6853",)),
+    Target("M27 (Dumbbell)", 299.90, 22.72, "planetary", 0.5, "narrowband", "",
+           aliases=("Dumbbell Nebula", "Pesa", "NGC 6853",),
+           line_filter=PLANETARY_FILTER),
     Target("M1 (Cangrejo)", 83.6324, 22.0174, "nebula", 0.5, "narrowband",
            "resto de supernova: Halfa y OIII",
            aliases=("Crab Nebula", "Crab", "NGC 1952",)),
@@ -291,8 +293,9 @@ CATALOGUE = [
            aliases=("Cigar Galaxy", "NGC 3034",)),
     Target("M92", 259.2808, 43.1359, "cluster", 0.5, "normal", "",
            aliases=("NGC 6341",)),
-    Target("M97 (Lechuza)", 168.6988, 55.0190, "planetary", 1.0, "compacto_resolucion", "",
-           aliases=("Owl Nebula", "NGC 3587",)),
+    Target("M97 (Lechuza)", 168.6988, 55.0190, "planetary", 0.5, "narrowband", "",
+           aliases=("Owl Nebula", "NGC 3587",),
+           line_filter=PLANETARY_FILTER),
     Target("M101 (Molinete)", 210.8024, 54.3488, "galaxy", 0.5, "bajo_contraste",
            "brillo superficial bajo",
            aliases=("Pinwheel Galaxy", "NGC 5457",)),
