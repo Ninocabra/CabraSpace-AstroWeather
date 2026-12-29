@@ -122,7 +122,7 @@ def project_clouds(points, payload, index: int) -> list[dict]:
     return patches
 
 
-def moon_glow_profile(phase_angle: float, moon_alt: float, k: float,
+def moon_glow_profile(phase_angle: float, moon_alt: float,
                       separations=(5, 15, 30, 50, 80, 120, 170)) -> list[dict]:
     """How the Moon's glow falls off with angular distance.
 
@@ -143,13 +143,15 @@ def moon_glow_profile(phase_angle: float, moon_alt: float, k: float,
     using, or crediting a published law for a number you fitted yourself.
     Learned from the CabraTransit session, which had the mirror-image bug and
     found it the same day.
+
+    The extinction is the default 0.18 the law was fitted with, not tonight's:
+    same choice as `skymodel` and `targets`, for the reason measured there.
     """
     profile = []
     for separation in separations:
         brightness = moon_brightness(
             phase_angle_deg=phase_angle, separation_deg=float(separation),
-            moon_altitude_deg=moon_alt, target_altitude_deg=60.0,
-            extinction_k=k)
+            moon_altitude_deg=moon_alt, target_altitude_deg=60.0)
         profile.append({"sep": separation,
                         "mag": round(brightness.physical_mag, 2)
                         if brightness.physical_nl > 0 else None})
@@ -241,7 +243,7 @@ def build(day: dt.datetime | None = None, site: Site = NERPIO,
         "moon": {"illumination": round(moon_illumination(
                      night.dusk_astronomical or night.night), 3),
                  "phase_angle": round(phase, 1),
-                 "glow": moon_glow_profile(phase, 45.0, transparency.k_total)},
+                 "glow": moon_glow_profile(phase, 45.0)},
         "transparency": {"k": round(transparency.k_total, 3),
                          "aod_site": round(transparency.aod_site, 3),
                          # LAS DOS JUNTAS O NINGUNA: un `dust_alert`

@@ -38,7 +38,10 @@ def test_dust_and_smoke_colour_the_sky_differently():
 def test_the_dust_alert_fires_on_a_real_episode():
     calima = evaluate(aod_total=0.45, aod_dust=0.35, elevation_m=1650, delta_h_m=583)
     assert calima.dust_alert
-    assert "calima" in calima.verdict
+    # La web traduce por el principio de la frase (`astroweather.js`, `transp`).
+    assert calima.verdict.startswith("calima")
+    # Medido el 29-12-2026: con mas aerosol el fotometro no ve mas luz de Luna.
+    assert "luna" not in calima.verdict.lower()
     assert not evaluate(aod_total=0.06, aod_dust=0.01, elevation_m=1650,
                         delta_h_m=583).dust_alert
 

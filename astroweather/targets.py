@@ -37,7 +37,7 @@ from astropy.coordinates import AltAz, SkyCoord, get_body
 from astropy.time import Time
 import astropy.units as u
 
-from .ephem import location, moon_phase_angle, moon_positions, night_for
+from .ephem import location, moon_positions, night_for
 from .extinction import evaluate as evaluate_transparency
 from .hourly import at_times
 from .moonsky import mag_to_nl, moon_brightness, nl_to_mag
@@ -509,7 +509,8 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
     # The floor must carry twilight, not just the natural background: the
     # product window opens an hour before sunset, and without the twilight term
     # those daylight hours look like pristine dark sky and score as usable.
-    floors = {c.t_utc: c.predicted_mag for c in predict(times, site)}
+    skies = predict(times, site)
+    floors = {c.t_utc: c.predicted_mag for c in skies}
     # ...and the NATURAL part of that zenith floor on its own, so it can be
     # swapped for the one where each target actually is. Without this the whole
     # dome was scored with the zenith's Milky Way, which is wrong by up to
@@ -518,7 +519,9 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
                                         np.zeros(len(times)), site)
     zenith_natural_flux = {t: mag_to_nl(v) for t, v in zip(times, zenith_natural)}
     moon = {p.t_utc: p for p in moon_positions(times, site)}
-    phase = moon_phase_angle(times[len(times) // 2])
+    # La fase de CADA hora, y la misma que uso `predict`: con la de media noche
+    # para todas, la Luna que se resta abajo no era la que se habia sumado.
+    phases = [c.moon_phase_angle for c in skies]
     # How much of the night each sample speaks for. Depends only on the grid,
     # so it is computed once and shared by every target.
     weights = _sample_weights(times)
@@ -569,17 +572,15 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             # 0,157 mag con la de serie y 0,178 con la de la hora; con k >= 0,20,
             # 0,135 y 0,172. Es medida en el CENIT: a otras alturas se supone.
             # Y la resta tiene que llevar la MISMA k con la que `predict` sumo
-            # esta Luna; con otra, sobra luz o se come el crepusculo. (Queda una
-            # diferencia menor: aqui la fase es la de media noche y alli, la de
-            # cada hora.)
+            # esta Luna; con otra, sobra luz o se come el crepusculo.
             zenith_moon = moon_brightness(
-                phase_angle_deg=phase,
+                phase_angle_deg=phases[index],
                 separation_deg=max(1.0, 90.0 - moon[when].altitude),
                 moon_altitude_deg=moon[when].altitude,
                 target_altitude_deg=90.0,
             )
             target_moon = moon_brightness(
-                phase_angle_deg=phase,
+                phase_angle_deg=phases[index],
                 separation_deg=float(separations[index]),
                 moon_altitude_deg=moon[when].altitude,
                 target_altitude_deg=altitude,

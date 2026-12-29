@@ -52,7 +52,7 @@ Cobertura = porcentaje de las 3.668.510 filas que llevan ese dato.
 | T, HR, viento, precipitación | `t2m`, `rh2m`, `wind10m`, `precipitation` | ECMWF | 78-83 % | Gates y verificación |
 | Racha, CAPE, capa límite, punto de rocío | `gust10m`, `cape`, `blh`, `td2m` | ECMWF | **0,2 %** | Gates de seguridad y rocío. **Solo existen desde el 27-08** |
 | Niveles de presión | `t850`…`rh250`, `v200`…`v500`, `gph*` | ECMWF | **0,9 %** | Entradas del perfil Hufnagel-Valley del seeing. **1.226 filas: el modelo de seeing no tiene con qué validarse** |
-| Aerosol | `aod_total`, `dust_surface`, `pm10` | CAMS (Open-Meteo AQ) | 16,2 % | Transparencia y acoplamiento con la Luna |
+| Aerosol | `aod_total`, `dust_surface`, `pm10` | CAMS (Open-Meteo AQ) | 16,2 % | Transparencia (la luz de la Luna va con k=0,18 fija) |
 | Agua precipitable | `pwv` | — | **VACÍA** | Prevista para la LUT de banda estrecha |
 | Multimodelo | varios `model` | ICON, GFS, MeteoFrance, ECMWF | 168 filas c/u | Marcador entre proveedores. **Empezó el 27-08; ninguno llega a 200 h** |
 | EPS (51 miembros) | `member` 0-50 | Open-Meteo Ensemble | 1 fichero | **Lo único IRRECUPERABLE**: aguas arriba solo vive 4-5 días |

@@ -237,3 +237,60 @@ def test_en_el_cenit_la_lista_ve_el_mismo_cielo_que_predict(aod):
     assert r.trace[medio]["alt"] > 89
     esperado = predict([cuando], NERPIO)[0].predicted_mag
     assert r.trace[medio]["sky_mag"] == pytest.approx(esperado, abs=0.02)
+
+
+@pytest.mark.parametrize("dia", [dt.datetime(2026, 1, 4, tzinfo=UTC),    # tras la llena
+                                 dt.datetime(2026, 12, 21, tzinfo=UTC)])  # antes de ella
+def test_en_el_cenit_coincide_con_predict_toda_la_noche_no_solo_a_media(dia):
+    """La fase de cada hora: con la de media noche sobraban hasta 0,07 mag."""
+    times = night_for(dia).hours(60)
+    luna = moon_positions(times, NERPIO)
+    cielos = predict(times, NERPIO)
+    vistas = []
+    for i, cuando in enumerate(times):
+        if luna[i].altitude < 10 or not cielos[i].is_night:
+            continue
+        cenit = SkyCoord(AltAz(alt=89.9 * u.deg, az=0 * u.deg, obstime=Time(cuando),
+                               location=location(NERPIO))).icrs
+        objeto = Target("cenit", cenit.ra.deg, cenit.dec.deg, "galaxy", 0.5, "normal", "")
+        [r] = evaluate_night([objeto], times, usable_probability=[0.8] * len(times),
+                             turbulence=integrate(20.0), aod_total=0.10, aod_dust=0.0)
+        assert r.trace[i]["sky_mag"] == pytest.approx(cielos[i].predicted_mag, abs=0.011), i
+        vistas.append(abs(i - len(times) // 2))
+    assert len(vistas) > 4 and max(vistas) >= 4, "sin horas lejos de la media noche"
+
+
+def test_la_luna_de_cada_hora_lleva_la_fase_de_esa_hora(monkeypatch):
+    """En el cenit una fase de menos se cancela sola: aqui se mira la que entra."""
+    from astroweather import targets as T
+
+    vistas, original = [], T.moon_brightness
+
+    def espia(**k):
+        vistas.append((k["moon_altitude_deg"], k["phase_angle_deg"]))
+        return original(**k)
+
+    monkeypatch.setattr(T, "moon_brightness", espia)
+    times = night_for(dt.datetime(2026, 1, 4, tzinfo=UTC)).hours(60)
+    # La Polar: siempre por encima del minimo, asi que entran todas las horas.
+    polar = Target("Polar", 37.95, 89.26, "galaxy", 0.5, "normal", "")
+    evaluate_night([polar], times, usable_probability=[0.8] * len(times),
+                   turbulence=integrate(20.0), aod_total=0.10, aod_dust=0.0)
+    fases = [c.moon_phase_angle for c in predict(times, NERPIO)]
+    assert max(fases) - min(fases) > 4
+    assert len(vistas) == 2 * len(times)            # la del cenit y la del objeto
+    for i, (luna, fase) in enumerate(zip(moon_positions(times, NERPIO), fases)):
+        assert vistas[2 * i:2 * i + 2] == [(luna.altitude, fase)] * 2, i
+
+
+def test_el_halo_de_la_cupula_lleva_la_misma_luna_que_la_lista():
+    from astroweather.dome import moon_glow_profile
+    from astroweather.moonsky import moon_brightness
+
+    halo = moon_glow_profile(20.0, 45.0)
+    assert len(halo) == 7
+    for punto in halo:
+        luna = moon_brightness(phase_angle_deg=20.0, separation_deg=punto["sep"],
+                               moon_altitude_deg=45.0, target_altitude_deg=60.0,
+                               extinction_k=0.18)
+        assert punto["mag"] == round(luna.physical_mag, 2)

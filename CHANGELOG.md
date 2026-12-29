@@ -12,6 +12,13 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 29-12-2026 (3) — La fase de cada hora, el texto de calima y el halo de la cupula
+
+- `evaluate_night` usaba la fase de media noche para toda la noche, y `predict` la de cada hora: la
+  Luna que se restaba no era la sumada. Hasta 0,07 mag en el cenit. Ahora es la misma.
+- La calima ya no dice "la Luna molesta mas" (ni en ingles, en la web): el fotometro no lo ve.
+- `dome.moon_glow_profile` va tambien con k=0,18, como `skymodel` y `targets`.
+
 ## 29-12-2026 (2) — La lista de objetos, sin la extincion de la hora en la luz de la Luna
 
 **El fallo.** `evaluate_night` metia la k de cada hora en la luz de la Luna, y ademas restaba con
