@@ -382,6 +382,11 @@ cualquier máquina.
   condiciones, y §9 deja escrito que el permiso por escrito de AstroCamp y
   STARS4ALL para uso continuado sigue **pendiente**. Publicar sus series
   crudas es una decisión aparte y no está tomada.
+- **Única excepción, la foto de la cámara todo-cielo** (N11, 29-12-2026). La
+  página ya la enseñaba a través de un intermediario que dejó de servirla; ahora
+  la deja el motor en la rama `camara` del repo de datos, que tiene un solo
+  commit y se reescribe en cada pasada (`webcamera.py`). Solo las dos últimas
+  fotos: no es una serie ni un archivo.
 - **Licencia de lo nuestro:** CC BY 4.0, con la atribución de las fuentes de
   partida dentro del propio JSON y en el README del repo de datos.
 

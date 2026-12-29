@@ -170,6 +170,15 @@ def _job_ahora():
     return publicar_ahora() or "los sensores no han cambiado"
 
 
+def _job_camara():
+    """La ultima foto de la allsky, a su rama del repo de datos (`webcamera`)."""
+    from . import webcamera
+    from .webpublish import repo_path
+    if repo_path() is None:
+        return "sin repo de datos en esta maquina"
+    return webcamera.publish() or "arriba ya hay una foto mas nueva"
+
+
 def _job_suelo():
     from .skybackground import fit_epoch_floor
     return fit_epoch_floor()
@@ -614,6 +623,9 @@ JOBS: dict[str, Trabajo] = {
     # la noche. Diez minutos de periodo para que este vencido siempre: lo que
     # decide su ritmo de verdad es cada cuanto arranca el runner.
     "ahora": Trabajo(_job_ahora, timedelta(minutes=10)),
+    # La foto de la camara que ensena la web, en cada pasada. Aparte de `ahora` para
+    # que una camara caida no deje la web sin sensores.
+    "camara": Trabajo(_job_camara, timedelta(minutes=10)),
     # La sombra: lo que habrian dicho las dos formulas del techo de esta noche y las
     # cuatro siguientes (`formulashadow.py`). Al ritmo de `prediccion` y `publicar`,
     # con los mismos datos, y DETRAS de todo lo que se publica: si tarda o falla, la

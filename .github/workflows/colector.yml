@@ -361,7 +361,7 @@ jobs:
         run: |
           set -euo pipefail
           validos=(sensores ensemble weathernext forecast prediccion publicar nubes
-                   ahora sombra aerosol aemet aemet_horario tess tess_vivo allsky polvo
+                   ahora camara sombra aerosol aemet aemet_horario tess tess_vivo allsky polvo
                    verificacion suelo nota techo_curva formulas_ajuste formula_examen
                    nube_curva modelo_d1 seeing_terciles credenciales salud archivo)
           args=()

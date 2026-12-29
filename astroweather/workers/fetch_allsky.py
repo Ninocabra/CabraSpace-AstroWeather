@@ -51,10 +51,12 @@ import datetime as dt
 import json
 import math
 import ssl
+import time
 import urllib.parse
 import urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from ..archive import store_raw, utcnow, write_canonical
 from ..site import NERPIO, Site
@@ -125,6 +127,61 @@ def frame_utc(timeout: int = 8) -> dt.datetime | None:
         return parsedate_to_datetime(cabecera).astimezone(dt.timezone.utc)
     except (TypeError, ValueError):
         return None
+
+
+class Frame(NamedTuple):
+    """Una foto de la camara, con la hora en que la tomo y la hora en que se leyo."""
+
+    jpeg: bytes
+    taken_utc: dt.datetime
+    read_utc: dt.datetime
+
+
+# La foto pesa ~250 kB. Lo que pase de aqui no es la foto.
+MAX_FRAME_BYTES = 5_000_000
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Sin comprobar el certificado no se puede dejar que la respuesta diga adonde ir."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None             # y urllib lanza el 30x como el error que es
+
+
+_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPSHandler(context=_CONTEXT), _NoRedirect)
+
+
+def fetch_frame(timeout: int = 20) -> Frame:
+    """La foto de ahora mismo, para la web (`webcamera`).
+
+    Al reves que `frame_utc`, esta LANZA: sin foto, o con una que no diga cuando se
+    tomo, no hay nada que publicar, y el trabajo tiene que salir en FALLO.
+    """
+    request = urllib.request.Request(
+        IMAGEN, headers={"User-Agent": "astroweather/1.0 (+https://cabraspace.com)"})
+    # `timeout` acota cada trozo, no el total: una linea que gotea dejaria la pasada
+    # entera esperando, y con ella `salud` y `archivo`.
+    deadline = time.monotonic() + 3 * timeout
+    jpeg = b""
+    with _OPENER.open(request, timeout=timeout) as response:
+        header = response.headers.get("Last-Modified")
+        while chunk := response.read1(65536):
+            jpeg += chunk
+            if len(jpeg) > MAX_FRAME_BYTES:
+                raise ValueError(f"allsky: la foto pasa de {MAX_FRAME_BYTES} bytes")
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"allsky: la foto no acaba de llegar en {3 * timeout} s")
+    read_utc = utcnow()
+    if not header:
+        raise ValueError("allsky: la foto no trae Last-Modified y no se sabe de cuando es")
+    taken_utc = parsedate_to_datetime(header)
+    if taken_utc.tzinfo is None:                # `astimezone` supondria la hora de esta maquina
+        raise ValueError(f"allsky: la hora de la foto no dice su huso ({header})")
+    taken_utc = taken_utc.astimezone(dt.timezone.utc)
+    if taken_utc > read_utc + CLOCK_SLACK:
+        raise ValueError(f"allsky: la foto dice ser de {taken_utc.isoformat()}, en el futuro")
+    return Frame(jpeg, taken_utc, read_utc)
 
 
 def fetch(window_s: int = DEFAULT_WINDOW_S, camera_id: int = 1) -> dict:

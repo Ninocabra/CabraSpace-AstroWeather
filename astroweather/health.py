@@ -187,7 +187,7 @@ SOURCES = {
 JOBS_WITHOUT_SOURCE = {
     **dict.fromkeys(("sensores", "tess", "tess_vivo", "allsky"),
                     "sus lecturas las juzga el bloque `sensores`"),
-    **dict.fromkeys(("nubes", "ahora"), "publican en el repo de datos, no en el archivo"),
+    **dict.fromkeys(("nubes", "ahora", "camara"), "publican en el repo de datos, no en el archivo"),
     **dict.fromkeys(("verificacion", "suelo", "nota", "techo_curva", "nube_curva", "modelo_d1",
                      "formulas_ajuste", "formula_examen", "seeing_terciles",
                      "credenciales"), "calculan, no recogen"),
