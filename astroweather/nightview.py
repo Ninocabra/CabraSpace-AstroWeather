@@ -89,7 +89,8 @@ def _advice(*, moon_illumination: float, moon_up: bool, dust: bool,
         notes.append({"kind": "moon", "level": "warn", "text":
             f"Luna al {moon_illumination*100:.0f} %: noche de BANDA ESTRECHA. "
             f"Un filtro de 3-5 nm deja pasar una rendija del continuo lunar, "
-            f"asi que Ha y OIII cunden mientras el banda ancha no cuaja."})
+            f"asi que el Ha cunde mientras el banda ancha no cuaja. El OIII "
+            f"sufre mas la Luna: solo lejos de ella y en lo brillante."})
     elif moon_illumination < 0.25 or not moon_up:
         notes.append({"kind": "moon", "level": "good", "text":
             "Sin Luna: es la noche para BANDA ANCHA y para lo de bajo "

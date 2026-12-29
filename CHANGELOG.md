@@ -12,6 +12,23 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 29-12-2026 (4) — Las planetarias grandes, con el filtro de OIII
+
+**Que pasaba.** Toda la banda estrecha se puntuaba con el filtro de Ha (deja pasar el 5 % del fondo),
+tambien las planetarias de 2' o mas: Helix, NGC 246, 1360, 1514 y 2371. Con Luna llena la lista las
+recomendaba y los consejos de la misma noche decian "otra noche".
+
+**El cambio.** Cada objeto lleva su filtro (`Target.line_filter`). El de esas es OIII: 20 % del fondo
+(SPEC 2.3), extincion a 500,7 nm y el motivo publicado lo dice. Las pequenias, M27, M57 y M97 siguen
+sin filtro. La vista interna (`nightview`) ya no dice que el OIII "cunde" con Luna.
+
+**Medido** en 60 noches despejadas, contra `33bc310`: 60.179 puntuaciones de los demas objetos,
+ninguna distinta. El top 10 cambia en 8 noches, las 8 con Luna; el n.o 1, en 7. Rendimiento de esas
+planetarias: -51 % con Luna de mas del 50 % arriba y -5 % sin Luna, que es la extincion.
+
+**Lo que no se sabe.** El 0,20 del OIII es el respaldo de SPEC, `approximation_quality=low`. Son 1,5 mag
+mas de fondo que en Ha; la dispersion sola da de 0,4 a 1,2. Con 0,10 la caida con Luna seria -29 %.
+
 ## 29-12-2026 (3) — La fase de cada hora, el texto de calima y el halo de la cupula
 
 - `evaluate_night` usaba la fase de media noche para toda la noche, y `predict` la de cada hora: la

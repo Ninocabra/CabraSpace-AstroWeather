@@ -30,7 +30,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from .targets import CATALOGUE, Target
+from .targets import CATALOGUE, NARROWBAND_REFERENCE, PLANETARY_FILTER, Target
 
 FICHERO = Path(__file__).resolve().parent / "catalogo_ngc.json"
 LICENCIA = "OpenNGC (Mattia Verga), CC-BY-SA-4.0"
@@ -82,7 +82,8 @@ def _clase(objeto: dict) -> tuple[str, float]:
         return "narrowband", 0.0
 
     if tipo in PLANETARIAS:
-        # Las pequeñas viven del seeing; las grandes son emision pura.
+        # Las pequeñas viven del seeing; las grandes son emision pura, y se
+        # puntuan con el filtro de OIII (`catalogo_completo`), no con el de Ha.
         if tam is not None and tam < COMPACTO_ARCMIN:
             return "compacto_resolucion", 1.0
         return "narrowband", 0.5
@@ -186,7 +187,9 @@ def catalogo_completo() -> tuple[Target, ...]:
             ra_deg=objeto["ra"], dec_deg=objeto["dec"],
             kind=ESPANOL.get(objeto["t"], objeto["t"]),
             alpha=alpha, difficulty=dificultad,
-            note="", aliases=alias))
+            note="", aliases=alias,
+            line_filter=(PLANETARY_FILTER if objeto["t"] in PLANETARIAS
+                         else NARROWBAND_REFERENCE)))
     return tuple(salida)
 
 

@@ -38,7 +38,7 @@ from astropy.time import Time
 import astropy.units as u
 
 from .ephem import location, moon_positions, night_for
-from .extinction import evaluate as evaluate_transparency
+from .extinction import evaluate as evaluate_transparency, k_at_wavelength
 from .hourly import at_times
 from .moonsky import mag_to_nl, moon_brightness, nl_to_mag
 from .seeing import Turbulence, integrate
@@ -92,7 +92,16 @@ NARROWBAND_FILTERS = {
 # la pregunta que responde el gate es "se puede observar", y con Luna llena lo
 # que se puede es Ha. El veredicto dice de que filtro habla: un booleano solo
 # seria mas corto, no mas cierto -- OIII con Luna llena no cuaja.
+#
+# LAS PLANETARIAS GRANDES, NO (29-12-2026, C2): su linea fuerte es el OIII (5007 vale
+# 3,8 veces el Ha en NGC 1514, arXiv:2105.01495; 1,8 en Helix, 2602.10072), asi que llevan
+# `Target.line_filter = "OIII"`. Con el de Ha la lista las recomendaba bajo la Luna
+# llena mientras los consejos de la misma noche decian "otra noche".
 NARROWBAND_REFERENCE = "Ha 3nm"
+PLANETARY_FILTER = "OIII"
+# Longitud de onda con la que se lleva la k de V a la linea del filtro. Solo OIII:
+# el Ha se sigue puntuando con la k de V, como hasta ahora, que le es pesimista.
+FILTER_WAVELENGTH_NM = {PLANETARY_FILTER: 500.7}
 MOON_FILTER_FACTOR = {
     "narrowband": NARROWBAND_FILTERS[NARROWBAND_REFERENCE],
     "compacto_resolucion": 1.0,
@@ -129,6 +138,23 @@ class Target:
     # "Veil" y no encontraba el Velo (29-08-2026): un buscador que solo conoce
     # un idioma es medio buscador.
     aliases: tuple[str, ...] = ()
+    # Con que filtro se puntua. Solo cuenta en la clase "narrowband": las demas
+    # van sin filtro.
+    line_filter: str = NARROWBAND_REFERENCE
+
+    @property
+    def filter_factor(self) -> float:
+        """Fraccion del fondo de cielo que deja pasar el filtro de este objeto."""
+        if self.difficulty == "narrowband":
+            return NARROWBAND_FILTERS[self.line_filter]
+        return MOON_FILTER_FACTOR.get(self.difficulty, 1.0)
+
+    @property
+    def wavelength_nm(self) -> float | None:
+        """La de su linea si su extincion va aparte de la de V; None, la de V."""
+        if self.difficulty == "narrowband":
+            return FILTER_WAVELENGTH_NM.get(self.line_filter)
+        return None
 
     def positions(self, times: list[dt.datetime], site: Site = NERPIO,
                   luna: tuple[np.ndarray, np.ndarray] | None = None):
@@ -287,7 +313,8 @@ CATALOGUE = [
            aliases=("Bubble Nebula", "Caldwell 11",)),
     Target("NGC 7293 (Helix)", 337.4106, -20.8372, "planetary", 0.5, "narrowband",
            "baja desde AstroCamp: mira la altura",
-           aliases=("Helix Nebula", "Ojo de Dios", "Caldwell 63",)),
+           aliases=("Helix Nebula", "Ojo de Dios", "Caldwell 63",),
+           line_filter=PLANETARY_FILTER),
     Target("NGC 2237 (Roseta)", 97.6504, 4.9807, "nebula", 0.0, "narrowband", "",
            aliases=("Rosette Nebula", "Caldwell 49",)),
     Target("NGC 253", 11.8881, -25.2888, "galaxy", 0.5, "normal", "",
@@ -546,7 +573,14 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
         trace: list[dict] = []
         for index, when in enumerate(times):
             # THIS hour's k (see above), not the night's.
-            k_hour = transparencies[index].k_total
+            transparency_hour = transparencies[index]
+            k_hour = transparency_hour.k_total
+            if target.wavelength_nm is not None:
+                k_hour = k_at_wavelength(
+                    k_hour, target.wavelength_nm,
+                    aod_site=transparency_hour.aod_site,
+                    elevation_m=site.site_elevation,
+                    angstrom=transparency_hour.angstrom)
             altitude = float(altitudes[index])
             if altitude < MIN_ALTITUDE:
                 trace.append({"alt": round(altitude, 1),
@@ -591,7 +625,6 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             # 2026-08-27) left narrowband facing an unfiltered sky and zeroed
             # it through both twilights -- backwards, since twilight narrowband
             # is precisely what the technique is good at.
-            filter_factor = MOON_FILTER_FACTOR.get(target.difficulty, 1.0)
             # Take the zenith total apart and put the target's own terms back:
             # out goes the zenith Moon and the zenith natural background, in
             # come the target's. What survives the subtraction is twilight,
@@ -601,7 +634,7 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
                        - zenith_moon.physical_nl
                        - zenith_natural_flux[when], 1e-6)
             flux += target_natural_flux[index] + target_moon.physical_nl
-            sky_mag = nl_to_mag(flux * filter_factor)
+            sky_mag = nl_to_mag(flux * target.filter_factor)
 
             # The seeing model is uncalibrated and known to run OPTIMISTIC
             # (1.21 predicted where 3.16 was measured), so the yield is taken
@@ -630,8 +663,10 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
                 limiting = "cielo"
                 why = (f"cielo a {sky_mag:.1f}, por debajo del corte de "
                        f"{gate:.1f} de su clase"
-                       + (f" (medido en {NARROWBAND_REFERENCE}; con OIII sale "
-                          f"peor)" if target.difficulty == "narrowband" else "")
+                       + (f" (medido en {target.line_filter}; con "
+                          + ("Ha sale mejor)" if target.line_filter == PLANETARY_FILTER
+                             else "OIII sale peor)")
+                          if target.difficulty == "narrowband" else "")
                        + (f"; la Luna esta a {separations[index]:.0f} grados"
                           if moon_up else ""))
             # A moonless sky sitting at its own natural floor is not a
@@ -680,6 +715,9 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
 def _reason(target: Target, conditional: float, hours: float,
             moon_separation: float, transparency, turbulence) -> str:
     """Every verdict carries its why, in one sentence."""
+    # El de Ha no se nombra porque es el de serie de la banda estrecha.
+    oiii = (target.difficulty == "narrowband"
+            and target.line_filter == PLANETARY_FILTER)
     if hours == 0:
         return f"no sube de {MIN_ALTITUDE:.0f} grados esta noche"
     if moon_separation < 30 and target.difficulty == "extremo_contraste":
@@ -690,8 +728,13 @@ def _reason(target: Target, conditional: float, hours: float,
         return f"seeing {turbulence.tercile}: los detalles finos se pierden"
     if conditional <= 0.01:
         gate = SKY_GATE.get(target.difficulty, 20.0)
+        if oiii:
+            # "Esta clase no cuaja" seria falso: las de Ha, misma clase, cuajan.
+            return (f"en OIII el cielo no llega a {gate:.1f} mag/arcsec2 esta "
+                    f"noche: las planetarias grandes no cuajan")
         return (f"el cielo no baja de {gate:.1f} mag/arcsec2 esta noche: "
                 f"esta clase no cuaja")
     if conditional < 0.3:
         return "poca altura o cielo demasiado brillante para rendir"
-    return f"{conditional:.1f} h equivalentes si despeja"
+    return (f"{conditional:.1f} h equivalentes"
+            + (" en OIII" if oiii else "") + " si despeja")
