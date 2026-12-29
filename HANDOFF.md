@@ -27,7 +27,7 @@ Decisiones de Nino abiertas (29-12):
 - **D4** (camara cada minuto con una funcion en Vercel): opcional, sin probar.
 - **D5** (noches con polvo): HECHO y publicado (`1643220`). El consejo exageraba en 15 de 18 noches turbias; ahora lista y consejo dejan las planetarias grandes para otra noche solo si el aerosol pide 2,5 veces mas tiempo en OIII.
 - **D6** (grafica de seeing hora a hora): avisar de que sus cambios dentro de la noche no estan comprobados (C3).
-- **D7** (contar en TODOS los objetos la luz que el aerosol quita ya en el cenit): horas x0,76 en noches turbias y x0,91 en limpias; el top 10 cambia en 3 noches de 60. En rama aparte.
+- **D7** (contar en TODOS los objetos la luz que el aerosol quita ya en el cenit): horas x0,76 en noches turbias y x0,91 en limpias; HECHO en la rama local `d7-aerosol-cenit` (`wt-d7-motor`, `bc53721`), sin publicar: medido, x0,75 y x0,91, y el top 10 cambia en 16 noches de 60, no en 3. Falta el si de Nino y cambiar en la web `horasQueSon` (ES y EN).
 - **D8** (el 10-04 M97 sigue de n.º 1 aunque diga «mejor otra»): bajarlo de puesto o no.
 - **D9** (misma regla del polvo para restos de supernova y galaxias): en restos, 17 de 18 noches turbias con lista y consejo en desacuerdo.
 - **D10** (contradiccion por Luna en las planetarias grandes): quedan 4 noches de 60.
