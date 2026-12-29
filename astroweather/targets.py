@@ -38,7 +38,8 @@ from astropy.time import Time
 import astropy.units as u
 
 from .ephem import location, moon_positions, night_for
-from .extinction import evaluate as evaluate_transparency, k_at_wavelength
+from .extinction import (ALPHA_DEFAULT, aerosol_time_factor,
+                         evaluate as evaluate_transparency, k_at_wavelength)
 from .hourly import at_times
 from .moonsky import mag_to_nl, moon_brightness, nl_to_mag
 from .seeing import Turbulence, integrate
@@ -103,6 +104,14 @@ PLANETARY_FILTER = "OIII"
 # Longitud de onda con la que se lleva la k de V a la linea del filtro. Solo OIII:
 # el Ha se sigue puntuando con la k de V, como hasta ahora, que le es pesimista.
 FILTER_WAVELENGTH_NM = {PLANETARY_FILTER: 500.7}
+# CUANDO EL AEROSOL MANDA LAS PLANETARIAS GRANDES A OTRA NOCHE (29-12-2026). Una sola
+# regla para la lista y para los consejos: cuando pide el mismo tiempo extra que la Luna
+# que ya obliga a cambiar de plan, 1 mag de fondo, o sea 2,5 veces (`advice.LUNA_FUERTE_MAG`
+# es esta misma constante). Hasta ese dia el consejo saltaba con k > 0,25, que son 1,4 veces.
+OTRA_NOCHE_MAG = 1.0
+# A que masa de aire: la mediana con la que rinden las grandes recomendadas, 1,29 en 145
+# casos de 60 noches (unos 50 grados de altura).
+PLANETARY_AIRMASS = 1.3
 MOON_FILTER_FACTOR = {
     "narrowband": NARROWBAND_FILTERS[NARROWBAND_REFERENCE],
     "compacto_resolucion": 1.0,
@@ -118,6 +127,21 @@ SKY_GATE = {
     "compacto_resolucion": 19.5,   # small and bright: tolerates sky, not blur
     "narrowband": 19.5,            # applied AFTER the filter factor above
 }
+
+
+def planetary_time_factor(k_total: float, angstrom: float | None,
+                          airmass: float = PLANETARY_AIRMASS,
+                          site: Site = NERPIO) -> float:
+    """Cuantas veces mas tiempo pide el aerosol de esta noche en OIII."""
+    return aerosol_time_factor(
+        k_total, airmass=airmass, wavelength_nm=FILTER_WAVELENGTH_NM[PLANETARY_FILTER],
+        elevation_m=site.site_elevation,
+        angstrom=ALPHA_DEFAULT if angstrom is None else angstrom)
+
+
+def planetary_another_night(factor: float) -> bool:
+    """La regla de OTRA_NOCHE_MAG, para la lista y para los consejos."""
+    return factor >= 10 ** (0.4 * OTRA_NOCHE_MAG)
 
 
 @dataclass(frozen=True)
@@ -356,12 +380,15 @@ class TargetNight:
     # the SAME numbers the score came from: a view that recomputes them is a
     # view that will one day disagree with the recommendation it illustrates.
     trace: list[dict] = field(default_factory=list)
+    # El aerosol de la noche pide tanto tiempo que los consejos la dejan para otra. Las
+    # horas no se tocan: siguen siendo comparables con las de los demas objetos.
+    another_night: bool = False
 
     @property
     def verdict(self) -> str:
         if self.hours_above_minimum == 0:
             return "no observable"
-        if self.q_expected >= 1.5:
+        if self.q_expected >= 1.5 and not self.another_night:
             return "recomendado"
         if self.q_expected >= 0.5:
             return "posible"
@@ -561,6 +588,8 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
     luna_altaz = (np.array([moon[t].altitude for t in times], dtype=float),
                   np.array([moon[t].azimuth for t in times], dtype=float))
 
+    aerosol_factor = planetary_time_factor(transparency.k_total, transparency.angstrom,
+                                           site=site)
     results = []
     for target in targets:
         altitudes, azimuths, separations = target.positions(times, site, luna_altaz)
@@ -700,8 +729,12 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
                           "gate_ok": value > 0.0, "too_low": False,
                           "limiting": limiting, "why": why})
 
+        another_night = (target.difficulty == "narrowband"
+                         and target.line_filter == PLANETARY_FILTER
+                         and planetary_another_night(aerosol_factor))
         results.append(TargetNight(
             target=target,
+            another_night=another_night,
             q_conditional=conditional,
             q_expected=expected,
             hours_above_minimum=hours,
@@ -709,14 +742,16 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             min_moon_separation=float(separations.min()),
             best_hour=best,
             reason=_reason(target, conditional, hours, float(separations.min()),
-                           transparency, turbulence),
+                           transparency, turbulence,
+                           aerosol_factor if another_night else None),
             trace=trace,
         ))
     return sorted(results, key=lambda r: r.q_expected, reverse=True)
 
 
 def _reason(target: Target, conditional: float, hours: float,
-            moon_separation: float, transparency, turbulence) -> str:
+            moon_separation: float, transparency, turbulence,
+            aerosol_factor: float | None = None) -> str:
     """Every verdict carries its why, in one sentence."""
     # El de Ha no se nombra porque es el de serie de la banda estrecha.
     oiii = (target.difficulty == "narrowband"
@@ -739,5 +774,8 @@ def _reason(target: Target, conditional: float, hours: float,
                 f"esta clase no cuaja")
     if conditional < 0.3:
         return "poca altura o cielo demasiado brillante para rendir"
+    if aerosol_factor is not None:
+        return (f"{conditional:.1f} h equivalentes en OIII si despeja, pero el aerosol "
+                f"pide {aerosol_factor:.1f} veces el tiempo de una noche sin él: mejor otra")
     return (f"{conditional:.1f} h equivalentes"
             + (" en OIII" if oiii else "") + " si despeja")

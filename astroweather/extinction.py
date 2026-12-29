@@ -118,6 +118,19 @@ def exposure_penalty(k: float, airmass: float,
     return float(10 ** (0.8 * max(0.0, lost_mag)))
 
 
+def aerosol_time_factor(k_total_v: float, *, airmass: float, wavelength_nm: float,
+                        elevation_m: float, angstrom: float = ALPHA_DEFAULT) -> float:
+    """How many times longer than under aerosol-free air, background-limited.
+
+    Only the aerosol counts: the clean air is there every night. The sky is taken as
+    unchanged, so without a Moon this is slightly high: here it darkens 0.145 mag over
+    the whole AOD range (see above), which would give back some 13 % at the worst end.
+    """
+    aerosol_v = max(0.0, k_total_v - total_k(0.0, elevation_m))
+    aerosol = aerosol_v * (wavelength_nm / REFERENCE_WAVELENGTH_NM) ** (-angstrom)
+    return float(10 ** (0.8 * aerosol * airmass))
+
+
 @dataclass(frozen=True)
 class Transparency:
     """The transparency verdict for one hour, with its reasons."""

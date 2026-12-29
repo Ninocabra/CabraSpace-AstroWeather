@@ -65,7 +65,8 @@ from zoneinfo import ZoneInfo
 from .extinction import total_k
 from .site import NERPIO
 from .site_now import DEW_MARGIN_CRITICAL, DEW_MARGIN_WATCH
-from .targets import NARROWBAND_FILTERS, SKY_GATE
+from .targets import (NARROWBAND_FILTERS, OTRA_NOCHE_MAG, SKY_GATE,
+                      planetary_another_night, planetary_time_factor)
 
 LOCAL = ZoneInfo(NERPIO.timezone)
 
@@ -75,7 +76,7 @@ MOON_LOW = 0.25
 # el CIELO. La fase solo decide si no hay dato de cielo: con ella mandando, pasar del
 # 54,9 al 55,0 % cambiaba ocho filas de golpe (Gemini, 28-12-2026).
 MOON_MID = 0.55
-LUNA_FUERTE_MAG = 1.0
+LUNA_FUERTE_MAG = OTRA_NOCHE_MAG
 # Con Luna, lo que hay que pasar por encima de la puerta para ir comodo (mag).
 MARGEN_CON_LUNA = 0.6
 # Fondo sin Luna de referencia cuando la noche no trae el suyo.
@@ -257,6 +258,13 @@ def _peor(*luces: str) -> str:
     return VERDE
 
 
+def _aerosol_denso(c: Conditions) -> bool:
+    """El aire turbio que deja las planetarias grandes para otra noche: la regla de la
+    lista. Con alerta de calima y sin extincion no se sabe, y no se promete."""
+    return c.turbio and (c.k_total is None or planetary_another_night(
+        planetary_time_factor(c.k_total, c.angstrom)))
+
+
 def _con_filtro(sky_mag: float, filtro: str) -> float:
     """El fondo que ve un filtro de banda estrecha, igual que lo cuenta
     `targets.evaluate_night`: el filtro recorta TODO lo que cae fuera de su banda."""
@@ -291,7 +299,7 @@ def _tramo(c: Conditions, en: bool = False) -> str:
 
 
 def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False,
-              mira_el_claro: bool = False) -> dict:
+              mira_el_claro: bool = False, separa_turbio: bool = False) -> dict:
     """La misma regla, aplicada por separado a las horas con Luna y sin ella.
 
     Hasta el 28-12-2026 toda la noche se juzgaba con UN fondo (la mediana) y la fase.
@@ -320,7 +328,11 @@ def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False,
             and c.sin_luna().clear_run != c.clear_run):
         # El claro se ha recortado y no se gana nada: que hable el de la noche entera.
         return con
-    if sin["luz"] == con["luz"]:
+    turbia = separa_turbio and c.turbio
+    if turbia and sin["resumen"] == con["resumen"]:
+        # Lo que manda es el aerosol, y vale para toda la noche. `con` culparia a la Luna.
+        return sin
+    if sin["luz"] == con["luz"] and not turbia:
         # Misma luz: que hable la parte larga de la noche.
         return sin if c.dark_hours and c.moonless_hours > c.dark_hours / 2 else con
     if ORDEN[sin["luz"]] > ORDEN[con["luz"]]:
@@ -334,8 +346,10 @@ def _por_luna(c: Conditions, regla, *, mejor_con_luna: bool = False,
         aviso = (f" Ojo: en ese rato la probabilidad de cielo utilizable es solo del "
                  f"{pct} %.")
         aviso_en = f" Careful: the chance of usable sky in that spell is only {pct} %."
+    # Con aire turbio las dos mitades repiten las veces: de la de Luna basta el resumen.
     luego, luego_en = ((con["resumen"] + ".", con["resumen_en"] + ".")
-                       if con["luz"] == ROJO else (con["detalle"], con["detalle_en"]))
+                       if con["luz"] == ROJO or (turbia and "otra noche" not in con["detalle"])
+                       else (con["detalle"], con["detalle_en"]))
     return {**con, "luz": luz,
             "ventana_sin_luna": ("solo" if con["luz"] == ROJO or con["clave"] == "oiii"
                                  else "mejor"),
@@ -563,15 +577,18 @@ def _oiii(c: Conditions) -> dict:
                      sits. With the sky at {c.cielo()}, not even a narrow filter brings the
                      background down enough for faint targets. Today, Hα and SII.""")
     if c.polvo:
+        cuales, cuales_en = (
+            ("Planetarias brillantes, sí", "Bright planetaries, yes") if _aerosol_denso(c)
+            else ("Planetarias, sí, y a las grandes dales más tiempo",
+                  "Planetaries, yes, with more time for the large ones"))
         return _fila("oiii", "OIII", AMBAR, "solo lo brillante",
                      f"""El polvo le quita un {_perdida(c, 1)} % de la luz en el cenit y un
                      {_perdida(c, 2)} % a 30°, y es la línea en la que menos señal sobra.
-                     Planetarias brillantes, sí; envolturas y restos débiles, otra
-                     noche.""",
+                     {cuales}; envolturas y restos débiles, otra noche.""",
                      en_resumen="bright targets only",
                      en_detalle=f"""Dust takes {_perdida(c, 1)} % of its light at the zenith
                      and {_perdida(c, 2)} % at 30°, and this is the line with least signal
-                     to spare. Bright planetaries, yes; shells and faint remnants, another
+                     to spare. {cuales_en}; shells and faint remnants, another
                      night.""")
     if c.humo:
         return _fila("oiii", "OIII", AMBAR, "el humo le quita más que al Hα",
@@ -670,14 +687,17 @@ def _dual(c: Conditions) -> dict:
                      the zenith. OIII feels it more because it starts with less signal.
                      Bright nebulae, high up.""")
     if c.humo:
+        resto, resto_en = (
+            ("restos de supernova y planetarias grandes, otra noche",
+             "supernova remnants and large planetaries, another night") if _aerosol_denso(c)
+            else ("restos de supernova y planetarias, solo en lo más alto",
+                  "supernova remnants and planetaries, only at their highest"))
         return _fila("dual", "Dual-band", AMBAR, "el Hα sí, el OIII pierde",
                      f"""Con k={c.k_txt()} y aerosol fino, el canal OIII pierde más que el Hα.
-                     Nebulosas de Hα, sí; restos de supernova y planetarias, solo en lo más
-                     alto.""",
+                     Nebulosas de Hα, sí; {resto}.""",
                      en_resumen="Hα yes, OIII loses",
                      en_detalle=f"""At k={c.k_txt()} with fine aerosol, the OIII channel loses
-                     more than Hα. Hα nebulae, yes; supernova remnants and planetaries, only
-                     at their highest.""")
+                     more than Hα. Hα nebulae, yes; {resto_en}.""")
     oiii = _oiii(c)
     if oiii["luz"] != VERDE:
         return _fila("dual", "Dual-band", AMBAR, "el Hα sí, el OIII a medias",
@@ -1173,25 +1193,65 @@ def _cumulos(c: Conditions) -> dict:
 
 def _planetarias_obj(c: Conditions) -> dict:
     por_luna = _oiii(c)["luz"] == ROJO
-    if por_luna or c.turbio:
+    # Hasta el 29-12-2026 cualquier noche turbia (k > 0,25) mandaba las grandes a otra
+    # noche, y la lista las recomendaba. En 17 de 18 el aerosol pedia de 1,4 a 2,4 veces
+    # mas tiempo; con la Luna este consejo no salta hasta mas de 10. Ahora la regla es la
+    # misma que la de la lista (`targets.OTRA_NOCHE_MAG`).
+    blandas = c.turbio and c.seeing_tercile == "desfavorable"
+    quien, quien_en = ("el polvo", "dust") if c.polvo else ("el aerosol", "aerosol")
+    veces = (f"{planetary_time_factor(c.k_total, c.angstrom):.1f}"
+             if c.k_total is not None else None)
+    if por_luna or _aerosol_denso(c):
         if por_luna:
             causa = f"con la Luna al {c.luna_pct} % es lo primero que se pierde"
             causa_en = f"with the Moon at {c.luna_pct} % that is the first thing to go"
-        elif c.polvo:
-            causa = (f"el polvo (k={c.k_txt()}) se queda con un {_perdida(c, 1)} % en el "
-                     f"cenit")
-            causa_en = (f"dust (k={c.k_txt()}) keeps {_perdida(c, 1)} % of it at the "
-                        f"zenith")
+        elif veces is None:
+            causa = "hay calima y no se sabe cuánta"
+            causa_en = "there is dust and we do not know how much"
         else:
-            causa = f"con k={c.k_txt()} de humo o bruma pierde más que el rojo"
-            causa_en = f"at k={c.k_txt()} of smoke or haze it loses more than red"
+            causa = (f"con k={c.k_txt()} {quien} pide {veces} veces el tiempo de una noche "
+                     f"sin él, y eso con el objeto a 50° de altura")
+            causa_en = (f"at k={c.k_txt()} the {quien_en} asks for {veces} times the "
+                        f"exposure of a night without it, even with the target 50° up")
+        pequenas = ("Las pequeñas y brillantes salen, pero blandas con este seeing"
+                    if blandas else "Las pequeñas y brillantes aguantan")
+        pequenas_en = ("The small bright ones come out, but soft in this seeing"
+                       if blandas else "The small bright ones hold up")
         return _fila("planetarias", "Nebulosas planetarias", AMBAR,
                      "las brillantes; las envolturas, no",
-                     f"""Casi toda su luz es OIII, y {causa}. Las pequeñas y brillantes
-                     aguantan; las grandes y las envolturas débiles, para otra noche.""",
+                     f"""Casi toda su luz es OIII, y {causa}. {pequenas}; las grandes y las
+                     envolturas débiles, para otra noche.""",
                      en_resumen="the bright ones; not the shells",
-                     en_detalle=f"""Most of their light is OIII, and {causa_en}. The small
-                     bright ones hold up; large ones and faint shells, another night.""")
+                     en_detalle=f"""Most of their light is OIII, and {causa_en}.
+                     {pequenas_en}; large ones and faint shells, another night.""")
+    if c.turbio:
+        bajo = f"{planetary_time_factor(c.k_total, c.angstrom, airmass=2.0):.1f}"
+        pequenas = ("Las pequeñas, además, salen blandas con este seeing." if blandas else
+                    "Las pequeñas y brillantes tienen luz de sobra.")
+        pequenas_en = ("The small ones also come out soft in this seeing." if blandas else
+                       "The small bright ones have light to spare.")
+        # Las `veces` son solo las del aerosol: con Luna hay que decir que falta la suya.
+        grandes = (f"""Eso es solo por el aerosol: la Luna al {c.luna_pct} % pide más. De
+                   las grandes, solo las que pasen altas y lejos de ella."""
+                   if c.luna_manda else
+                   "Las grandes salen si las tiras altas y les das ese tiempo.")
+        grandes_en = (f"""That is the aerosol alone: the Moon at {c.luna_pct} % asks for
+                      more. Of the large ones, only those that pass high and far from it."""
+                      if c.luna_manda else
+                      "Large ones work if you shoot them high and give them that time.")
+        return _fila("planetarias", "Nebulosas planetarias", AMBAR,
+                     "las grandes, lejos de la Luna" if c.luna_manda else
+                     "las grandes, con más tiempo",
+                     f"""Casi toda su luz es OIII, y con k={c.k_txt()} {quien} pide {veces}
+                     veces el tiempo de una noche sin él con el objeto a 50° de altura, y
+                     {bajo} a 30°. {grandes} {pequenas} Las envolturas débiles, mejor en una
+                     noche limpia.""",
+                     en_resumen="large ones, far from the Moon" if c.luna_manda else
+                     "large ones, with more time",
+                     en_detalle=f"""Most of their light is OIII, and at k={c.k_txt()} the
+                     {quien_en} asks for {veces} times the exposure of a night without it
+                     with the target 50° up, and {bajo} at 30°. {grandes_en} {pequenas_en}
+                     Faint shells are better left for a clean night.""")
     if c.seeing_tercile == "desfavorable":
         alto = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "sin banda"
         alto_en = f'{c.seeing_range[1]:.1f}"' if c.seeing_range else "no band"
@@ -1440,7 +1500,8 @@ def evaluate(conditions: Conditions) -> dict:
             x, "reflexion", "Nebulosas de reflexión", "bajo_contraste",
             extra="Son luz de estrellas reflejada en polvo: solo banda ancha.",
             extra_en="They are starlight reflected off dust: broadband only.")),
-        _por_luna(c, _planetarias_obj),
+        # Con aire turbio las dos mitades salen en ambar, pero no dicen lo mismo.
+        _por_luna(c, _planetarias_obj, separa_turbio=True),
         _por_luna(c, _cumulos),
         _planetas(c),
         _por_luna(c, _ifn),
