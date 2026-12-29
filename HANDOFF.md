@@ -24,8 +24,12 @@ Decisiones de Nino abiertas (29-12):
 - **D2** (factor 0,20 del OIII frente a la Luna): sin medir, probablemente exagerado; lo usan la lista y los consejos.
 - **D3** (permiso de AstroCamp para guardar sus 2 ultimas fotos en un repo publico): N11 no se publica sin su respuesta.
 - **D4** (camara cada minuto con una funcion en Vercel): opcional, sin probar.
-- **D5** (noches con polvo: el consejo dice «otra noche» y la lista recomienda planetarias): Nino pidio corregirlo el 29-12, en la rama de C2.
+- **D5** (noches con polvo): HECHO en la rama de C2 (`1643220`). El consejo exageraba en 15 de 18 noches turbias; ahora lista y consejo dejan las planetarias grandes para otra noche solo si el aerosol pide 2,5 veces mas tiempo en OIII. Falta el si de Nino para publicar.
 - **D6** (grafica de seeing hora a hora): avisar de que sus cambios dentro de la noche no estan comprobados (C3).
+- **D7** (contar en TODOS los objetos la luz que el aerosol quita ya en el cenit): horas x0,76 en noches turbias y x0,91 en limpias; el top 10 cambia en 3 noches de 60. En rama aparte.
+- **D8** (el 10-04 M97 sigue de n.º 1 aunque diga «mejor otra»): bajarlo de puesto o no.
+- **D9** (misma regla del polvo para restos de supernova y galaxias): en restos, 17 de 18 noches turbias con lista y consejo en desacuerdo.
+- **D10** (contradiccion por Luna en las planetarias grandes): quedan 4 noches de 60.
 
 ## CIERRE 23-12-2026 (PC_CABRA, Opus 5.6 coordinando; agentes opus-xhigh por petición de Nino)
 
