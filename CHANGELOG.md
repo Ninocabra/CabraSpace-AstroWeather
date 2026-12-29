@@ -14,7 +14,7 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ## 29-12-2026 (6) — D7: las horas de todos cuentan lo que el aerosol quita en el cenit
 
-EN LA RAMA `d7-aerosol-cenit`, SIN PUBLICAR: espera la vista de Nino.
+Publicado el 29-12-2026 con el si de Nino, junto con el texto de la web que explica las horas.
 
 **Que pasaba.** La extincion se contaba respecto al cenit de ESA noche, `10^(-0.8 k (X-1))`: con
 calima, un objeto en el cenit rendia lo mismo que en la noche mas limpia.
