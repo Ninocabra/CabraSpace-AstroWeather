@@ -15,6 +15,18 @@ Pendiente de aquí:
 - **C3** (evolución dentro de la noche): decir si el seeing o la transparencia mejoran o empeoran con las horas.
 - **C4** (vista de Nino): los textos nuevos en `cabraspace.com/astroforecast.html`, ES y EN.
 
+### Ramas del 29-12 por la tarde, SIN publicar (solo en PC_Cabra)
+- **N11** (camara): rama `n11-camara` en `wt-n11-motor` y en `wt-n11-web`. Causa: `images.weserv.nl` ya no acepta el puerto 85 y lo disfraza de fallo de DNS. Ahora la foto la deja el motor en la rama `camara` del repo de datos (un solo commit, 2 fotos, cada ~30 min). Orden: motor a `main`, esperar una pasada, comprobar que `camara.json` da 200, y despues la web. Falta: subida real desde Actions, foto de noche y ajustar el README del repo de datos.
+- **C2** (planetarias grandes, M27 y M97 en OIII): rama `c2-planetarias-oiii` en `wt-c2-motor`. Ahi mismo se trabaja en D5.
+- **C3** (evolucion de la noche): medido y NEGATIVO, no se publica consejo; estudio en la rama `c3-evolucion-noche`, en `wt-c3-motor`.
+
+Decisiones de Nino abiertas (29-12):
+- **D2** (factor 0,20 del OIII frente a la Luna): sin medir, probablemente exagerado; lo usan la lista y los consejos.
+- **D3** (permiso de AstroCamp para guardar sus 2 ultimas fotos en un repo publico): N11 no se publica sin su respuesta.
+- **D4** (camara cada minuto con una funcion en Vercel): opcional, sin probar.
+- **D5** (noches con polvo: el consejo dice «otra noche» y la lista recomienda planetarias): Nino pidio corregirlo el 29-12, en la rama de C2.
+- **D6** (grafica de seeing hora a hora): avisar de que sus cambios dentro de la noche no estan comprobados (C3).
+
 ## CIERRE 23-12-2026 (PC_CABRA, Opus 5.6 coordinando; agentes opus-xhigh por petición de Nino)
 
 ### 1. Estado git
