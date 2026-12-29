@@ -674,8 +674,10 @@ def _night(day: dt.datetime, site: Site, root=None, *,
     }
 
 
+# "aerosol" (D7) sale como "n", "nada", hasta que la web tenga letra y color para el:
+# una letra que no conoce la pinta sin color y la escribe tal cual.
 LIMITA_CODIGO = {"cielo": "c", "luna": "l", "fondo": "f", "altura": "a",
-                 "ninguno": "n"}
+                 "ninguno": "n", "aerosol": "n"}
 
 
 # Cuantos objetos se publican con su traza completa: los que la cupula puede

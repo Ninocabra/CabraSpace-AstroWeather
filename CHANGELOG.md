@@ -12,6 +12,40 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 29-12-2026 (6) — D7: las horas de todos cuentan lo que el aerosol quita en el cenit
+
+EN LA RAMA `d7-aerosol-cenit`, SIN PUBLICAR: espera la vista de Nino.
+
+**Que pasaba.** La extincion se contaba respecto al cenit de ESA noche, `10^(-0.8 k (X-1))`: con
+calima, un objeto en el cenit rendia lo mismo que en la noche mas limpia.
+
+**El cambio.** La referencia es el cenit del sitio sin aerosol: `10^(-0.8 (k X - k0))`, con
+`k0 = total_k(0, elevacion)`. Solo entra el aerosol, el de cada hora y en la linea del filtro (Ha
+656,3 nm, OIII 500,7, sin filtro V). La masa de aire no se toca: el Ha sigue ahi con la k de V.
+
+- El exponente es 0,8 en todas las clases: `hourly_yield` ya las trata a todas como limitadas por
+  fondo. En un objeto compacto y brillante, limitado por su propia luz, seria 0,4; no se ha cambiado.
+- No se cuenta dos veces. Lo que pierde la lista en OIII y sin filtro es justo `aerosol_time_factor`,
+  lo que citan los consejos; la regla de "otra noche" solo toca el veredicto, nunca las horas.
+- El motivo lo dice: "ya descontado el N % que quita el aerosol", si pasa del 12 %. Y si un objeto baja
+  de 0,3 h por la bruma, ya no culpa a la altura ni al cielo.
+- Sin AOD (`None`) no se quita nada. El producto nunca pasa `None`: `night_inputs` pone el aire
+  supuesto de siempre (0,07) y lo declara; quita un 10 %, como la noche mediana del archivo.
+- La traza por hora distingue "aerosol", pero la web no tiene letra para el: se publica como "n", "nada".
+
+**Medido** contra `dc8bbc2` en las mismas 60 noches, 60.416 puntuaciones. Horas (mediana por noche):
+x0,75 en las 18 turbias (de 0,43 a 0,85) y x0,91 en las 42 limpias. Por filtro, en turbias: Ha 0,79,
+sin filtro 0,75, OIII 0,73. Recomendados por noche: 256 -> 205 en turbias y 376 -> 362 en limpias;
+ninguno sube. De los 10 primeros siguen recomendados casi todos (10,0 de media). El top 10 cambia algun objeto en 16 noches (7
+turbias) y el n.o 1 en 5. La estimacion de la entrada (5) decia 3: usaba un solo aerosol por noche y el
+Ha en V. Con el de cada hora son 11, y con el Ha en su linea, 16; el corte del 10 al 14 es a menudo de centesimas.
+El 10-04, M97 deja de ser la n.o 1. Consejos: identicos. Planetarias grandes contra el consejo: 0 choques por
+aerosol y 4 por Luna, como antes. Control: con AOD 0, ninguna puntuacion distinta.
+
+**Lo que no se sabe.** Lo que se descuenta es un techo: se supone que el fondo no cambia con el aerosol,
+y el fotometro dice que sin Luna baja hasta 0,145 mag (un 13 %). El corte de 1,5 h de "recomendado" es
+de criterio y no se ha tocado. Con calima densa sigue sin haber ninguna toma propia que lo compruebe.
+
 ## 29-12-2026 (5) — Planetarias grandes con polvo o bruma: la lista y los consejos dicen lo mismo
 
 **Que pasaba.** Con aire turbio (k > 0,25) el consejo de planetarias mandaba las grandes a otra

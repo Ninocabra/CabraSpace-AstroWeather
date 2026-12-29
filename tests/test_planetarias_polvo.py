@@ -48,7 +48,7 @@ def _lista(total, polvo):
 
 @pytest.mark.parametrize("total,polvo,otra", [
     (0.05, 0.01, False), (0.20, 0.18, False), (0.33, 0.30, False), (0.45, 0.42, True),
-    (0.80, 0.75, True), (0.30, None, False), (0.60, None, True)])
+    (0.60, 0.55, True), (0.30, None, False), (0.60, None, True)])
 def test_la_lista_y_el_consejo_dicen_lo_mismo(total, polvo, otra):
     r = _lista(total, polvo)["grande"]
     t = transparencia(aod_total=total, aod_dust=polvo, elevation_m=NERPIO.site_elevation,
@@ -79,9 +79,9 @@ def test_el_tiempo_extra_solo_cuenta_el_aerosol_y_en_su_linea():
 
 
 def test_solo_cambian_las_de_oiii_y_nunca_sus_horas(monkeypatch):
-    densa = _lista(0.80, 0.75)
+    densa = _lista(0.60, 0.55)
     monkeypatch.setattr(targets, "planetary_another_night", lambda factor: False)
-    sin_regla = _lista(0.80, 0.75)
+    sin_regla = _lista(0.60, 0.55)
     assert list(densa) == list(sin_regla)            # el orden de la lista
     for nombre, r in sin_regla.items():
         d = densa[nombre]

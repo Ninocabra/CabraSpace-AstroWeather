@@ -118,6 +118,13 @@ def exposure_penalty(k: float, airmass: float,
     return float(10 ** (0.8 * max(0.0, lost_mag)))
 
 
+def aerosol_k(k_total_v: float, wavelength_nm: float, *, elevation_m: float,
+              angstrom: float = ALPHA_DEFAULT) -> float:
+    """The aerosol's own share of k at a wavelength: what clean air would not take."""
+    aerosol_v = max(0.0, k_total_v - total_k(0.0, elevation_m))
+    return aerosol_v * (wavelength_nm / REFERENCE_WAVELENGTH_NM) ** (-angstrom)
+
+
 def aerosol_time_factor(k_total_v: float, *, airmass: float, wavelength_nm: float,
                         elevation_m: float, angstrom: float = ALPHA_DEFAULT) -> float:
     """How many times longer than under aerosol-free air, background-limited.
@@ -126,8 +133,8 @@ def aerosol_time_factor(k_total_v: float, *, airmass: float, wavelength_nm: floa
     unchanged, so without a Moon this is slightly high: here it darkens 0.145 mag over
     the whole AOD range (see above), which would give back some 13 % at the worst end.
     """
-    aerosol_v = max(0.0, k_total_v - total_k(0.0, elevation_m))
-    aerosol = aerosol_v * (wavelength_nm / REFERENCE_WAVELENGTH_NM) ** (-angstrom)
+    aerosol = aerosol_k(k_total_v, wavelength_nm, elevation_m=elevation_m,
+                        angstrom=angstrom)
     return float(10 ** (0.8 * aerosol * airmass))
 
 

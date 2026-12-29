@@ -15,7 +15,7 @@ from astroweather.advice import _con_filtro
 from astroweather.catalog import (_alias, _clase, _crudo, catalogo_completo,
                                   designacion)
 from astroweather.ephem import moon_positions, night_for
-from astroweather.extinction import evaluate, k_at_wavelength
+from astroweather.extinction import aerosol_k, evaluate, k_at_wavelength
 from astroweather.seeing import integrate
 from astroweather.site import NERPIO
 from astroweather.targets import (CATALOGUE, NARROWBAND_FILTERS,
@@ -117,6 +117,9 @@ def test_sin_luna_solo_paga_la_extincion_de_su_linea():
     k_oiii = k_at_wavelength(cielo.k_total, 500.7, aod_site=cielo.aod_site,
                              elevation_m=NERPIO.site_elevation, angstrom=cielo.angstrom)
     assert k_oiii > cielo.k_total + 0.02
+    # Y en el cenit, el aerosol en la linea de cada una (D7).
+    cenit = [aerosol_k(cielo.k_total, nm, elevation_m=NERPIO.site_elevation,
+                       angstrom=cielo.angstrom) for nm in (500.7, 656.3)]
     vistas = 0
     for t, alt_luna, a, b in zip(times, luna, r["planetaria"].trace, r["en Ha"].trace):
         if alt_luna > 0 or a["too_low"] or not (
@@ -125,7 +128,8 @@ def test_sin_luna_solo_paga_la_extincion_de_su_linea():
         vistas += 1
         masa = 1 / np.sin(np.radians(a["alt"]))
         assert a["yield"] / b["yield"] == pytest.approx(
-            10 ** (-0.8 * (k_oiii - cielo.k_total) * (masa - 1)), abs=0.004)
+            10 ** (-0.8 * ((k_oiii - cielo.k_total) * (masa - 1) + cenit[0] - cenit[1])),
+            abs=0.004)
     assert vistas >= 5
 
 
