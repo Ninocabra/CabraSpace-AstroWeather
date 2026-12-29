@@ -2,9 +2,10 @@
 """La extincion de CADA HORA llega a la fisica, y no la mediana de la noche.
 
 Hasta el 01-09-2026 `evaluate_night` calculaba UNA transparencia con la mediana
-de la noche y la usaba en los tres sitios donde entra la extincion: los dos
-caminos de luz de la Luna, la perdida por masa de aire y el rendimiento. Los
-tres son exponenciales en k, asi que colapsar a la mediana no es "aproximado":
+de la noche. Desde el 29-12-2026 la k de la hora entra solo en la perdida por
+masa de aire: la luz de la Luna va con la k de serie, porque contra el fotometro
+la de la hora empeora (0,157 -> 0,178 mag). Las cifras de abajo son de antes de
+eso. La perdida es exponencial en k, asi que colapsar a la mediana no es "aproximado":
 por Jensen no da lo mismo ni de lejos. Medido con una rampa de AOD 0,05 -> 0,35
 de la misma mediana que un 0,20 plano, 35 objetos del catalogo se mueven una
 mediana del 3,1 % y hasta un 19 %, EN LAS DOS DIRECCIONES -- ganan los que
@@ -18,12 +19,17 @@ sacaba a la web hora a hora. Lo que seguia comiendose la mediana era el modelo.
 import datetime as dt
 import statistics
 
+import astropy.units as u
 import pytest
+from astropy.coordinates import AltAz, SkyCoord
+from astropy.time import Time
 
-from astroweather.ephem import night_for
+from astroweather.ephem import location, moon_positions, night_for
 from astroweather.hourly import at_times
 from astroweather.seeing import integrate
-from astroweather.targets import CATALOGUE, evaluate_night
+from astroweather.site import NERPIO
+from astroweather.skymodel import predict
+from astroweather.targets import CATALOGUE, Target, evaluate_night
 
 UTC = dt.timezone.utc
 NEW_MOON = dt.datetime(2026, 9, 11, tzinfo=UTC)
@@ -127,7 +133,7 @@ def test_la_misma_mediana_repartida_distinto_NO_da_lo_mismo(noche):
 
     Una rampa 0,05 -> 0,35 tiene mediana 0,20 exacta, asi que el modelo antiguo
     la veia igual que un 0,20 plano: las dos noches puntuaban identico. Y no son
-    iguales -- la extincion entra exponenciada tres veces -- ni lo son en una
+    iguales -- la extincion entra exponenciada -- ni lo son en una
     sola direccion: unos objetos suben y otros bajan segun donde caiga su
     ventana. Que haya de los DOS signos es la prueba de que esto es informacion
     y no un sesgo global.
@@ -181,3 +187,53 @@ def test_la_serie_llega_desde_el_producto_hasta_la_fisica(noche):
             "%s: las horas anteriores no han cambiado de aerosol" % nombre)
         assert limpia[nombre][medio] != sucia[nombre][medio], (
             "%s: la hora ensuciada tiene que ser la que se mueve" % nombre)
+
+
+# --------------------------------------------------------------------------
+# La luz de la Luna NO lleva la k de la hora (medido el 29-12-2026)
+# --------------------------------------------------------------------------
+
+FULL_MOON = dt.datetime(2026, 8, 27, tzinfo=UTC)
+
+
+def test_el_aerosol_no_mueve_el_fondo_con_luna_pero_si_el_rendimiento():
+    """Con mas aerosol el objeto pierde luz; el cielo con Luna se queda igual."""
+    times = night_for(FULL_MOON).hours(60)
+
+    def correr(aod):
+        # Por la SERIE horaria y con otra mediana, que es como llega en produccion.
+        return {r.target.name: r for r in evaluate_night(
+            CATALOGUE, times, usable_probability=[0.8] * len(times),
+            turbulence=integrate(20.0), aod_total=0.20, aod_dust=0.02,
+            serie=_serie(times, [aod] * len(times)))}
+
+    limpia, sucia = correr(0.03), correr(0.50)
+    luna = [p.altitude > 5 for p in moon_positions(times, NERPIO)]
+    horas = rinden = 0
+    for nombre, r in limpia.items():
+        for i, (a, b) in enumerate(zip(r.trace, sucia[nombre].trace)):
+            if a["sky_mag"] is None or not luna[i]:
+                continue
+            horas += 1
+            assert a["sky_mag"] == b["sky_mag"], (nombre, i)
+            if a["yield"] > 0.05 and a["alt"] < 60:
+                rinden += 1
+                assert b["yield"] < a["yield"], (nombre, i)
+    assert horas > 50 and rinden > 5, "la prueba no ha visto horas con Luna"
+
+
+@pytest.mark.parametrize("aod", [0.0, 0.10, 0.50])
+def test_en_el_cenit_la_lista_ve_el_mismo_cielo_que_predict(aod):
+    """La Luna que se resta es la que `predict` sumo: en el cenit, nada cambia."""
+    times = night_for(FULL_MOON).hours(60)
+    medio = len(times) // 2
+    cuando = times[medio]
+    assert moon_positions([cuando], NERPIO)[0].altitude > 20
+    cenit = SkyCoord(AltAz(alt=89.9 * u.deg, az=0 * u.deg, obstime=Time(cuando),
+                           location=location(NERPIO))).icrs
+    objeto = Target("cenit", cenit.ra.deg, cenit.dec.deg, "galaxy", 0.5, "normal", "")
+    [r] = evaluate_night([objeto], times, usable_probability=[0.8] * len(times),
+                         turbulence=integrate(20.0), aod_total=aod, aod_dust=0.0)
+    assert r.trace[medio]["alt"] > 89
+    esperado = predict([cuando], NERPIO)[0].predicted_mag
+    assert r.trace[medio]["sky_mag"] == pytest.approx(esperado, abs=0.02)

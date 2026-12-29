@@ -448,15 +448,20 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
         elevation_m=site.site_elevation, delta_h_m=site.delta_h)
     # ...and the transparency of EACH HOUR, which is what the physics gets.
     #
-    # WHY THIS IS NOT COSMETIC. Extinction enters three places that are all
-    # exponential in k: the Moon's two light paths, the target's own airmass
-    # loss, and the yield. Feeding all three the median of a quantity that
-    # moves inside the night is not "roughly right" -- by Jensen it is not even
-    # unbiased. CabraTransit measured k moving 0.068 -> 0.110 WITHIN one night,
+    # WHERE IT GOES: the target's own airmass loss, inside the yield, and
+    # nowhere else. The MOONLIGHT keeps the k its law was fitted with (see the
+    # loop below): measured against the photometer, the hour's k made it worse.
+    #
+    # WHY THIS IS NOT COSMETIC. That loss is exponential in k, and feeding it
+    # the median of a quantity that moves inside the night is not "roughly
+    # right" -- by Jensen it is not even unbiased. CabraTransit measured k
+    # moving 0.068 -> 0.110 WITHIN one night,
     # five times the difference they see BETWEEN nights, and the archive backs
     # it: 28-08-2026 ran 0.060 -> 0.193 in AOD over Nerpio in a day.
     #
-    # HOW MUCH IT IS WORTH, measured and not asserted. On a quiet night it is
+    # HOW MUCH IT WAS WORTH, measured on 01-09-2026 with this k ALSO in the
+    # moonlight (removed 29-12-2026), so not today's figures. On a quiet
+    # night it is
     # small: 01-09-2026 moved AOD 0.24 -> 0.27 across the window (k 0.323 ->
     # 0.345) and the ranking did not change, with E[Q] shifting a median 0.5 %
     # and at most 2.4 %. On a night that actually moves it is not: an AOD ramp
@@ -557,19 +562,27 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             # at the TARGET's real separation, which is the whole point of the
             # directional model. So the zenith moonlight is removed and the
             # target's own contribution added in its place.
+            #
+            # CON LA k DE SERIE (0,18) LAS DOS, NO CON LA DE LA HORA. La ley de
+            # dispersion lunar se ajusto con esa k dentro. Contra el fotometro,
+            # 1.336 h con Luna de 397 noches (29-12-2026), el error mediano es
+            # 0,157 mag con la de serie y 0,178 con la de la hora; con k >= 0,20,
+            # 0,135 y 0,172. Es medida en el CENIT: a otras alturas se supone.
+            # Y la resta tiene que llevar la MISMA k con la que `predict` sumo
+            # esta Luna; con otra, sobra luz o se come el crepusculo. (Queda una
+            # diferencia menor: aqui la fase es la de media noche y alli, la de
+            # cada hora.)
             zenith_moon = moon_brightness(
                 phase_angle_deg=phase,
                 separation_deg=max(1.0, 90.0 - moon[when].altitude),
                 moon_altitude_deg=moon[when].altitude,
                 target_altitude_deg=90.0,
-                extinction_k=k_hour,
             )
             target_moon = moon_brightness(
                 phase_angle_deg=phase,
                 separation_deg=float(separations[index]),
                 moon_altitude_deg=moon[when].altitude,
                 target_altitude_deg=altitude,
-                extinction_k=k_hour,
             )
             # The filter cuts EVERYTHING outside its passband, not just the
             # Moon: twilight, airglow and zodiacal light are broadband too.

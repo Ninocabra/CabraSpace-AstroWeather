@@ -11,8 +11,10 @@ Three couplings this module exists to make explicit:
   the non-dust aerosol below the site does not count at all.
 * Wavelength. Dust extinguishes red and blue almost alike (a neutral, milky
   sky); smoke punishes the blue, which is where OIII and the B channel live.
-* The Moon. k enters the moonlight model, so haze makes the Moon WORSE. That
-  coupling lives in moonsky.py and is fed from here.
+* The Moon. In K&S k enters the moonlight, so haze makes the Moon WORSE. The
+  term lives in moonsky.py, but the sky and the target list do NOT feed it from
+  here: against the photometer tonight's k did worse than the 0.18 the law was
+  fitted with (0.178 vs 0.157 mag, 397 nights, 29-12-2026).
 
 Measured on this site, 2451 moonless clear hours cross-matched with CAMS:
 

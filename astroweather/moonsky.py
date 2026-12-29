@@ -114,7 +114,9 @@ def moon_brightness(
     for haze makes the Moon brighter, which is the physically correct and
     frequently forgotten coupling. The site's scattering law was fitted at
     k = 0.18, so a different k moves the answer along a direction the fit never
-    saw -- the coupling is kept because it is real, not because it is validated.
+    saw. Measured on 29-12-2026: feeding it the forecast k is WORSE than 0.18
+    against the photometer (0.178 vs 0.157 mag), so `skymodel` and `targets` leave
+    the default. With the Moon low the sign flips: more k, less moonlight.
     """
     if target_altitude_deg <= 0:
         return MoonBrightness(0.0, 0.0, moon_altitude_deg, separation_deg)

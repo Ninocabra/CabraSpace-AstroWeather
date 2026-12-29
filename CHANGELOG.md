@@ -12,6 +12,19 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 29-12-2026 (2) — La lista de objetos, sin la extincion de la hora en la luz de la Luna
+
+**El fallo.** `evaluate_night` metia la k de cada hora en la luz de la Luna, y ademas restaba con
+ella una Luna cenital que `predict` habia sumado con 0,18. Con calima el cielo salia mas claro de
+lo que mide el fotometro.
+
+**Medido** en el cenit, 1.336 h planas con Luna de 397 noches (2024-2026): error mediano 0,157 mag
+con 0,18 y 0,178 con la k de la hora (diferencia, IC 95 %: +0,009 a +0,035); con k >= 0,20, 0,135 y
+0,172; con la Luna a 8-35 grados, 0,164 y 0,202. Fuera del cenit no hay fotometro: se supone igual.
+
+**El arreglo.** Las dos `moon_brightness` de `targets.py` van con la k de serie. La k de la hora se
+queda en la perdida por masa de aire. En 60 noches el top 10 cambia en 5, y siempre un objeto.
+
 ## 29-12-2026 — Los consejos de la noche, revisados enteros
 
 **Que fallaba.** El bloque "Que hacer esta noche" juzgaba la noche con UN cielo (la mediana) y
@@ -44,8 +57,7 @@ cambian de tercil. Barrido de 56.160 noches sinteticas sin contradicciones entre
 fotometro (835 h con Luna, 409 noches) el error mediano sube de 0,189 a 0,210 mag, y con Luna
 gruesa y k >= 0,22 de 0,187 a 0,254. Se queda la k de serie.
 
-**Queda.** `targets.py` si mete la k de la hora en la luz de la Luna: con la medida de arriba,
-sospechoso, sin medir alli. Las planetarias grandes se puntuan con el filtro de Hα y emiten sobre
+**Queda.** Las planetarias grandes se puntuan con el filtro de Hα y emiten sobre
 todo en OIII. Ningun consejo cuenta como cambian el seeing y la transparencia dentro de la noche.
 
 ## 23-12-2026 (4) — El suelo del cielo subia solo
