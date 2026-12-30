@@ -67,6 +67,9 @@ que cambiar su patrón allí o saldrá en castellano en la web inglesa.
 - **O1** El marcador de aciertos en la web (`marcador.json` ya se publica; la web no lo lee).
 
 **Sin él** (medir o arreglar; publicar, siempre con su sí)
+- **N12** Lo primero: pasar pyarrow a 26.0.1. Alertas críticas 33 y 34 de Dependabot, abiertas el 30-12 (GHSA-9v8h-qqgm-4m35, descompresor
+  Brotli). Riesgo bajo hoy, leído en el código: solo se abren Parquet de nuestro archivo, y las descargas no aceptan Brotli. Es la PR #9:
+  rama aparte, los dos `requirements`, batería en Windows y en `prueba/linux`, y a `main` con el sí de Nino.
 - **D2** Factor 0,20 del OIII frente a la Luna: sin medir, parece alto para un filtro de 3 nm. Lo usan la lista y los consejos.
 - **D10** Quedan 4 noches de 60 en que lista y consejo chocan por la Luna en las planetarias grandes.
 - **D13** La masa de aire del Hα usa la k de V: algo pesimista.
