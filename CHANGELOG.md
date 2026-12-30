@@ -12,6 +12,102 @@ La especificación vigente es **`astroweather_cabraspace_v8_SPEC.md`** (solo est
 
 ---
 
+## 29-12-2026 (6) — D7: las horas de todos cuentan lo que el aerosol quita en el cenit
+
+Publicado el 29-12-2026 con el si de Nino, junto con el texto de la web que explica las horas.
+
+**Que pasaba.** La extincion se contaba respecto al cenit de ESA noche, `10^(-0.8 k (X-1))`: con
+calima, un objeto en el cenit rendia lo mismo que en la noche mas limpia.
+
+**El cambio.** La referencia es el cenit del sitio sin aerosol: `10^(-0.8 (k X - k0))`, con
+`k0 = total_k(0, elevacion)`. Solo entra el aerosol, el de cada hora y en la linea del filtro (Ha
+656,3 nm, OIII 500,7, sin filtro V). La masa de aire no se toca: el Ha sigue ahi con la k de V.
+
+- El exponente es 0,8 en todas las clases: `hourly_yield` ya las trata a todas como limitadas por
+  fondo. En un objeto compacto y brillante, limitado por su propia luz, seria 0,4; no se ha cambiado.
+- No se cuenta dos veces. Lo que pierde la lista en OIII y sin filtro es justo `aerosol_time_factor`,
+  lo que citan los consejos; la regla de "otra noche" solo toca el veredicto, nunca las horas.
+- El motivo lo dice: "ya descontado el N % que quita el aerosol", si pasa del 12 %. Y si un objeto baja
+  de 0,3 h por la bruma, ya no culpa a la altura ni al cielo.
+- Sin AOD (`None`) no se quita nada. El producto nunca pasa `None`: `night_inputs` pone el aire
+  supuesto de siempre (0,07) y lo declara; quita un 10 %, como la noche mediana del archivo.
+- La traza por hora distingue "aerosol", pero la web no tiene letra para el: se publica como "n", "nada".
+
+**Medido** contra `dc8bbc2` en las mismas 60 noches, 60.416 puntuaciones. Horas (mediana por noche):
+x0,75 en las 18 turbias (de 0,43 a 0,85) y x0,91 en las 42 limpias. Por filtro, en turbias: Ha 0,79,
+sin filtro 0,75, OIII 0,73. Recomendados por noche: 256 -> 205 en turbias y 376 -> 362 en limpias;
+ninguno sube. De los 10 primeros siguen recomendados casi todos (10,0 de media). El top 10 cambia algun objeto en 16 noches (7
+turbias) y el n.o 1 en 5. La estimacion de la entrada (5) decia 3: usaba un solo aerosol por noche y el
+Ha en V. Con el de cada hora son 11, y con el Ha en su linea, 16; el corte del 10 al 14 es a menudo de centesimas.
+El 10-04, M97 deja de ser la n.o 1. Consejos: identicos. Planetarias grandes contra el consejo: 0 choques por
+aerosol y 4 por Luna, como antes. Control: con AOD 0, ninguna puntuacion distinta.
+
+**Lo que no se sabe.** Lo que se descuenta es un techo: se supone que el fondo no cambia con el aerosol,
+y el fotometro dice que sin Luna baja hasta 0,145 mag (un 13 %). El corte de 1,5 h de "recomendado" es
+de criterio y no se ha tocado. Con calima densa sigue sin haber ninguna toma propia que lo compruebe.
+
+## 29-12-2026 (5) — Planetarias grandes con polvo o bruma: la lista y los consejos dicen lo mismo
+
+**Que pasaba.** Con aire turbio (k > 0,25) el consejo de planetarias mandaba las grandes a otra
+noche, y la lista recomendaba alguna esa misma noche.
+
+**Quien acertaba.** La lista, casi siempre. 18 noches turbias de 60: el aerosol se lleva en OIII del
+11 al 33 % de la luz en el cenit, y con el objeto a 50 grados pide de 1,4 a 2,9 veces mas tiempo.
+En 15 el consejo exageraba; "otra noche" era sensato en una por el aerosol (10-04-2026, k = 0,53) y
+en dos por la Luna. Con la Luna ese mismo consejo no salta hasta pasar de 10 veces.
+
+**La regla.** Una sola para los dos: el aerosol las deja para otra noche cuando pide lo mismo que la
+Luna fuerte que ya cambiaba el plan, 1 mag de fondo o 2,5 veces mas tiempo (`targets.OTRA_NOCHE_MAG`),
+en OIII y a 1,3 masas de aire, la mediana de las grandes recomendadas (1,29 en 145 casos).
+
+- Por debajo, el consejo sigue en ambar y dice cuanto tiempo mas piden, a 50 y a 30 grados. Si hay
+  Luna lo avisa, y separa las horas sin ella.
+- Por encima, la lista baja la planetaria de "recomendado" a "posible" y dice por que. Sus horas y su
+  puesto no se tocan. En el archivo son 18 noches de 1.066.
+- Las filas de OIII y dual-band, que tambien nombran las planetarias, siguen la misma regla.
+
+**Medido** contra `77edc57`. Consejo "otra noche" por aerosol con alguna grande recomendada: de 16
+noches a 0. Por Luna: 4 y 4, sin tocar. Top 10 y n.o 1: iguales en las 60. 60.059 puntuaciones de los
+demas objetos: ninguna distinta. 42 noches limpias: consejos y lista identicos. Ningun color cambia.
+
+**La lista peca de optimista, y no solo aqui.** `hourly_yield` cuenta la extincion respecto al cenit de
+ESA noche (es asi desde la primera version), y lo que el aerosol quita ya en el cenit no entra en las
+horas de nadie. Contarlo en todos daria x0,76 de horas en las noches turbias y x0,91 en las limpias
+(medianas), y 206 recomendados por noche turbia en vez de 256; el top 10 cambia en 3 noches de 60. Sin hacer: es decision de Nino.
+
+**Lo que no se sabe.** En 14 de las 18 noches no hay polvo desglosado (anteriores al 27-08-2026) y se
+supuso bruma; si todo fuera polvo la regla saltaria en 3 y no en 1. La extincion prevista solo se ha
+podido comparar en una noche turbia con tomas propias (07-09-2026, k = 0,25): 0,070 mag medidos entre
+esa noche y otra limpia, 0,085 previstos; pero la pendiente con la altura da k = 0,10 en R donde se
+preveia 0,18, asi que no cierra. Con calima densa no hay ninguna toma. Las veces suponen que
+el fondo no cambia con el aerosol; el fotometro dice que baja hasta 0,145 mag, asi que son un techo.
+
+## 29-12-2026 (4) — Las planetarias grandes, con el filtro de OIII
+
+**Que pasaba.** Toda la banda estrecha se puntuaba con el filtro de Ha (deja pasar el 5 % del fondo),
+tambien las planetarias de 2' o mas: Helix, NGC 246, 1360, 1514 y 2371. Con Luna llena la lista las
+recomendaba y los consejos de la misma noche decian "otra noche". M27 y M97, puestas a mano,
+iban sin filtro.
+
+**El cambio.** Cada objeto lleva su filtro (`Target.line_filter`). El de esas es OIII: 20 % del fondo
+(SPEC 2.3), extincion a 500,7 nm y el motivo publicado lo dice. M27 y M97 siguen ya la regla de su
+tamanio (banda estrecha, alpha 0,5; M97 tenia 1). Las pequenias y M57 siguen sin filtro. La vista
+interna (`nightview`) ya no dice que el OIII "cunde" con Luna.
+
+**Medido** en 60 noches despejadas, contra `33bc310`: 60.059 puntuaciones de los demas objetos,
+ninguna distinta. El top 10 cambia en 20 noches, 14 con Luna; el n.o 1, en 13. Las que iban en Ha:
+-51 % con Luna de mas del 50 % arriba y -5 % sin Luna, que es la extincion. Las que iban sin filtro
+suben con Luna: M27, de 0,60 a 1,78 h de media por noche; M97, de 1,11 a 2,25. Sin Luna, M27 pasa de
+2,12 a 3,08 y M97 baja de 6,23 a 5,77: el filtro le suma 1,05 y el alpha le quita 1,51.
+
+**Lo que no se sabe.** El 0,20 del OIII es el respaldo de SPEC, `approximation_quality=low`. Son 1,5 mag
+mas de fondo que en Ha; la dispersion sola da de 0,4 a 1,2. Con 0,10 la caida con Luna seria -29 %.
+Y el modelo no cuenta la senial que se pierde al pasar de sin filtro a OIII: la subida de M27 es un techo.
+
+**Sin tocar.** Con polvo o bruma los consejos dejan las grandes para otra noche y la lista las sigue
+recomendando (17 de 18 noches; antes, 16): la extincion resta poco cuando el objeto esta alto.
+Corregido el mismo dia: entrada (5).
+
 ## 29-12-2026 (3) — La fase de cada hora, el texto de calima y el halo de la cupula
 
 - `evaluate_night` usaba la fase de media noche para toda la noche, y `predict` la de cada hora: la

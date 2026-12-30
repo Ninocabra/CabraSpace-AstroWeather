@@ -44,7 +44,10 @@
 ```
 Q_cond(target)  = Σ_h Q(h)                          # horas-SNR-equivalentes SI SE PUEDE observar
 E[Q](target)    = Σ_h P_usable(h) · Q(h)            # horas-SNR-equivalentes ESPERADAS
-Q(h) = 10^(−0.8·k·(X_h−1)) · [B_ref/B_sky(alt_h,az_h)] · (FWHM_ref/(fwhm_cenital·X_h^0.6))^(2α)
+Q(h) = 10^(−0.8·(k·X_h−k₀)) · [B_ref/B_sky(alt_h,az_h)] · (FWHM_ref/(fwhm_cenital·X_h^0.6))^(2α)
+# k₀ = extinción del sitio SIN aerosol (Rayleigh + ozono): la referencia es ese cenit, no el de
+# esa noche (D7, 29-12-2026). Lo que el aerosol quita en el cenit va en la línea del filtro (Hα,
+# OIII; sin filtro, V); la masa de aire, como antes: OIII en su línea y el resto con la k de V.
 # α por morfología: 0 = extensas (IFN), 0.5 = galaxias, 1 = compactas (PN, lentes, fotometría)
 ```
 UI: «Para M51: 3,2 h equivalentes si despeja / 1,9 h esperadas». La parte CUANTITATIVA de contraste se aplica solo a la **lista curada (~50 objetos)** con fotometría homogénea; el resto del catálogo usa **categorías de dificultad** (`extremo_contraste / bajo_contraste / normal / compacto_resolucion / narrowband`) — el `SurfBr` de OpenNGC solo existe para galaxias y en banda B: no se compara con mag_sky V como si fuera universal.

@@ -15,9 +15,10 @@ A target with a magnificent 3 hours behind a 20 % chance of clear sky is not
 the same proposition as a modest 2 hours behind 90 %, and collapsing them into
 one figure hides exactly the trade-off the observer is making.
 
-The per-hour yield weighs three penalties against a reference night:
+The per-hour yield weighs three penalties against a reference night, whose zenith
+has no aerosol (k0, the clean air of this site):
 
-    extinction   10^(-0.8 k (X-1))          light lost on the way in
+    extinction   10^(-0.8 (k X - k0))       light lost on the way in
     background   B_ref / B_sky              faint targets drown in bright sky
     seeing       (FWHM_ref / FWHM)^(2 alpha) only compact targets care
 
@@ -38,7 +39,9 @@ from astropy.time import Time
 import astropy.units as u
 
 from .ephem import location, moon_positions, night_for
-from .extinction import evaluate as evaluate_transparency
+from .extinction import (ALPHA_DEFAULT, REFERENCE_WAVELENGTH_NM, aerosol_k,
+                         aerosol_time_factor,
+                         evaluate as evaluate_transparency, k_at_wavelength)
 from .hourly import at_times
 from .moonsky import mag_to_nl, moon_brightness, nl_to_mag
 from .seeing import Turbulence, integrate
@@ -57,6 +60,8 @@ MIN_ALTITUDE = 25.0
 # not be able to produce a spectacular number (see hourly_yield).
 GATE_SHOULDER_MAG = 0.4
 MAX_SHARPNESS_GAIN = 2.0
+# Fraccion del rendimiento que hay que perder para nombrar al culpable.
+PERDIDA_NOTABLE = 0.12
 
 
 def _shoulder(value: float, centre: float, width: float) -> float:
@@ -92,7 +97,28 @@ NARROWBAND_FILTERS = {
 # la pregunta que responde el gate es "se puede observar", y con Luna llena lo
 # que se puede es Ha. El veredicto dice de que filtro habla: un booleano solo
 # seria mas corto, no mas cierto -- OIII con Luna llena no cuaja.
+#
+# LAS PLANETARIAS GRANDES, NO (29-12-2026, C2): su linea fuerte es el OIII (5007 vale
+# 3,8 veces el Ha en NGC 1514, arXiv:2105.01495; 1,8 en Helix, 2602.10072), asi que llevan
+# `Target.line_filter = "OIII"`. Con el de Ha la lista las recomendaba bajo la Luna
+# llena mientras los consejos de la misma noche decian "otra noche". M27 y M97, curadas,
+# iban sin filtro: desde ese dia siguen la regla de las de 2' o mas (`catalog._clase`).
 NARROWBAND_REFERENCE = "Ha 3nm"
+PLANETARY_FILTER = "OIII"
+# Longitud de onda con la que se lleva la k de V a la linea del filtro. Solo OIII:
+# el Ha se sigue puntuando con la k de V, como hasta ahora, que le es pesimista.
+FILTER_WAVELENGTH_NM = {PLANETARY_FILTER: 500.7}
+# Lo que el AEROSOL quita en el cenit si va en la linea de cada filtro, el Ha incluido
+# (D7, 29-12-2026): es un termino nuevo y no hereda aquel pesimismo.
+AEROSOL_WAVELENGTH_NM = {**FILTER_WAVELENGTH_NM, NARROWBAND_REFERENCE: 656.3}
+# CUANDO EL AEROSOL MANDA LAS PLANETARIAS GRANDES A OTRA NOCHE (29-12-2026). Una sola
+# regla para la lista y para los consejos: cuando pide el mismo tiempo extra que la Luna
+# que ya obliga a cambiar de plan, 1 mag de fondo, o sea 2,5 veces (`advice.LUNA_FUERTE_MAG`
+# es esta misma constante). Hasta ese dia el consejo saltaba con k > 0,25, que son 1,4 veces.
+OTRA_NOCHE_MAG = 1.0
+# A que masa de aire: la mediana con la que rinden las grandes recomendadas, 1,29 en 145
+# casos de 60 noches (unos 50 grados de altura).
+PLANETARY_AIRMASS = 1.3
 MOON_FILTER_FACTOR = {
     "narrowband": NARROWBAND_FILTERS[NARROWBAND_REFERENCE],
     "compacto_resolucion": 1.0,
@@ -108,6 +134,21 @@ SKY_GATE = {
     "compacto_resolucion": 19.5,   # small and bright: tolerates sky, not blur
     "narrowband": 19.5,            # applied AFTER the filter factor above
 }
+
+
+def planetary_time_factor(k_total: float, angstrom: float | None,
+                          airmass: float = PLANETARY_AIRMASS,
+                          site: Site = NERPIO) -> float:
+    """Cuantas veces mas tiempo pide el aerosol de esta noche en OIII."""
+    return aerosol_time_factor(
+        k_total, airmass=airmass, wavelength_nm=FILTER_WAVELENGTH_NM[PLANETARY_FILTER],
+        elevation_m=site.site_elevation,
+        angstrom=ALPHA_DEFAULT if angstrom is None else angstrom)
+
+
+def planetary_another_night(factor: float) -> bool:
+    """La regla de OTRA_NOCHE_MAG, para la lista y para los consejos."""
+    return factor >= 10 ** (0.4 * OTRA_NOCHE_MAG)
 
 
 @dataclass(frozen=True)
@@ -129,6 +170,30 @@ class Target:
     # "Veil" y no encontraba el Velo (29-08-2026): un buscador que solo conoce
     # un idioma es medio buscador.
     aliases: tuple[str, ...] = ()
+    # Con que filtro se puntua. Solo cuenta en la clase "narrowband": las demas
+    # van sin filtro.
+    line_filter: str = NARROWBAND_REFERENCE
+
+    @property
+    def filter_factor(self) -> float:
+        """Fraccion del fondo de cielo que deja pasar el filtro de este objeto."""
+        if self.difficulty == "narrowband":
+            return NARROWBAND_FILTERS[self.line_filter]
+        return MOON_FILTER_FACTOR.get(self.difficulty, 1.0)
+
+    @property
+    def wavelength_nm(self) -> float | None:
+        """La de su linea si su extincion va aparte de la de V; None, la de V."""
+        if self.difficulty == "narrowband":
+            return FILTER_WAVELENGTH_NM.get(self.line_filter)
+        return None
+
+    @property
+    def aerosol_wavelength_nm(self) -> float:
+        """La de la linea de su filtro; sin filtro, V."""
+        if self.difficulty == "narrowband":
+            return AEROSOL_WAVELENGTH_NM.get(self.line_filter, REFERENCE_WAVELENGTH_NM)
+        return REFERENCE_WAVELENGTH_NM
 
     def positions(self, times: list[dt.datetime], site: Site = NERPIO,
                   luna: tuple[np.ndarray, np.ndarray] | None = None):
@@ -225,8 +290,9 @@ CATALOGUE = [
     Target("M13", 250.42, 36.46, "cluster", 0.5, "normal",
            "poco exigente: buen plan de noche mediocre",
            aliases=("Hercules Cluster", "Great Globular", "NGC 6205",)),
-    Target("M27 (Dumbbell)", 299.90, 22.72, "planetary", 0.5, "normal", "",
-           aliases=("Dumbbell Nebula", "Pesa", "NGC 6853",)),
+    Target("M27 (Dumbbell)", 299.90, 22.72, "planetary", 0.5, "narrowband", "",
+           aliases=("Dumbbell Nebula", "Pesa", "NGC 6853",),
+           line_filter=PLANETARY_FILTER),
     Target("M1 (Cangrejo)", 83.6324, 22.0174, "nebula", 0.5, "narrowband",
            "resto de supernova: Halfa y OIII",
            aliases=("Crab Nebula", "Crab", "NGC 1952",)),
@@ -265,8 +331,9 @@ CATALOGUE = [
            aliases=("Cigar Galaxy", "NGC 3034",)),
     Target("M92", 259.2808, 43.1359, "cluster", 0.5, "normal", "",
            aliases=("NGC 6341",)),
-    Target("M97 (Lechuza)", 168.6988, 55.0190, "planetary", 1.0, "compacto_resolucion", "",
-           aliases=("Owl Nebula", "NGC 3587",)),
+    Target("M97 (Lechuza)", 168.6988, 55.0190, "planetary", 0.5, "narrowband", "",
+           aliases=("Owl Nebula", "NGC 3587",),
+           line_filter=PLANETARY_FILTER),
     Target("M101 (Molinete)", 210.8024, 54.3488, "galaxy", 0.5, "bajo_contraste",
            "brillo superficial bajo",
            aliases=("Pinwheel Galaxy", "NGC 5457",)),
@@ -287,7 +354,8 @@ CATALOGUE = [
            aliases=("Bubble Nebula", "Caldwell 11",)),
     Target("NGC 7293 (Helix)", 337.4106, -20.8372, "planetary", 0.5, "narrowband",
            "baja desde AstroCamp: mira la altura",
-           aliases=("Helix Nebula", "Ojo de Dios", "Caldwell 63",)),
+           aliases=("Helix Nebula", "Ojo de Dios", "Caldwell 63",),
+           line_filter=PLANETARY_FILTER),
     Target("NGC 2237 (Roseta)", 97.6504, 4.9807, "nebula", 0.0, "narrowband", "",
            aliases=("Rosette Nebula", "Caldwell 49",)),
     Target("NGC 253", 11.8881, -25.2888, "galaxy", 0.5, "normal", "",
@@ -326,12 +394,15 @@ class TargetNight:
     # the SAME numbers the score came from: a view that recomputes them is a
     # view that will one day disagree with the recommendation it illustrates.
     trace: list[dict] = field(default_factory=list)
+    # El aerosol de la noche pide tanto tiempo que los consejos la dejan para otra. No
+    # toca las horas, que ya llevan ese aerosol dentro como las de todos (D7).
+    another_night: bool = False
 
     @property
     def verdict(self) -> str:
         if self.hours_above_minimum == 0:
             return "no observable"
-        if self.q_expected >= 1.5:
+        if self.q_expected >= 1.5 and not self.another_night:
             return "recomendado"
         if self.q_expected >= 0.5:
             return "posible"
@@ -339,8 +410,13 @@ class TargetNight:
 
 
 def hourly_yield(*, airmass: float, sky_mag: float, seeing_arcsec: float,
-                 k_total: float, alpha: float, difficulty: str = "normal") -> float:
+                 k_total: float, alpha: float, difficulty: str = "normal",
+                 k_aerosol_zenith: float = 0.0) -> float:
     """Fraction of a reference hour that this hour is worth for this target.
+
+    `k_aerosol_zenith` is what tonight's aerosol already takes straight up, in the line
+    of the target's filter. Until 29-12-2026 the zenith of THAT night was the reference,
+    so haze only cost what the airmass multiplied and the list ran optimistic (D7).
 
     Zero when the sky is brighter than the class can survive: partial credit
     for an impossible hour is worse than no credit, because it accumulates.
@@ -356,7 +432,7 @@ def hourly_yield(*, airmass: float, sky_mag: float, seeing_arcsec: float,
     admissible = _shoulder(sky_mag, gate, GATE_SHOULDER_MAG)
     if admissible <= 0.0:
         return 0.0
-    extinction = 10 ** (-0.8 * k_total * (airmass - 1.0))
+    extinction = 10 ** (-0.8 * k_total * (airmass - 1.0) - 0.8 * k_aerosol_zenith)
     # Contra el suelo de la EPOCA, no contra una constante de siete anios:
     # el cielo de aqui se ha oscurecido 0,56 mag desde 2019 y ese error
     # entraba en el rendimiento de cada hora.
@@ -448,9 +524,10 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
         elevation_m=site.site_elevation, delta_h_m=site.delta_h)
     # ...and the transparency of EACH HOUR, which is what the physics gets.
     #
-    # WHERE IT GOES: the target's own airmass loss, inside the yield, and
-    # nowhere else. The MOONLIGHT keeps the k its law was fitted with (see the
-    # loop below): measured against the photometer, the hour's k made it worse.
+    # WHERE IT GOES: the target's own light, inside the yield (its airmass, and
+    # since D7 what the aerosol takes at the zenith), and nowhere else. The
+    # MOONLIGHT keeps the k its law was fitted with (see the loop below):
+    # measured against the photometer, the hour's k made it worse.
     #
     # WHY THIS IS NOT COSMETIC. That loss is exponential in k, and feeding it
     # the median of a quantity that moves inside the night is not "roughly
@@ -531,6 +608,8 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
     luna_altaz = (np.array([moon[t].altitude for t in times], dtype=float),
                   np.array([moon[t].azimuth for t in times], dtype=float))
 
+    aerosol_factor = planetary_time_factor(transparency.k_total, transparency.angstrom,
+                                           site=site)
     results = []
     for target in targets:
         altitudes, azimuths, separations = target.positions(times, site, luna_altaz)
@@ -542,11 +621,24 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             [mag_to_nl(v) for v in natural_background(times, altitudes,
                                                       azimuths, site)])
         conditional, expected, hours, best, best_value = 0.0, 0.0, 0.0, None, 0.0
+        clean = 0.0                 # las mismas horas sin aerosol ninguno
 
         trace: list[dict] = []
         for index, when in enumerate(times):
             # THIS hour's k (see above), not the night's.
-            k_hour = transparencies[index].k_total
+            transparency_hour = transparencies[index]
+            k_hour = transparency_hour.k_total
+            if target.wavelength_nm is not None:
+                k_hour = k_at_wavelength(
+                    k_hour, target.wavelength_nm,
+                    aod_site=transparency_hour.aod_site,
+                    elevation_m=site.site_elevation,
+                    angstrom=transparency_hour.angstrom)
+            aerosol_airmass, aerosol_zenith = (
+                aerosol_k(transparency_hour.k_total, nm, elevation_m=site.site_elevation,
+                          angstrom=transparency_hour.angstrom)
+                for nm in (target.wavelength_nm or REFERENCE_WAVELENGTH_NM,
+                           target.aerosol_wavelength_nm))
             altitude = float(altitudes[index])
             if altitude < MIN_ALTITUDE:
                 trace.append({"alt": round(altitude, 1),
@@ -591,7 +683,6 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             # 2026-08-27) left narrowband facing an unfiltered sky and zeroed
             # it through both twilights -- backwards, since twilight narrowband
             # is precisely what the technique is good at.
-            filter_factor = MOON_FILTER_FACTOR.get(target.difficulty, 1.0)
             # Take the zenith total apart and put the target's own terms back:
             # out goes the zenith Moon and the zenith natural background, in
             # come the target's. What survives the subtraction is twilight,
@@ -601,7 +692,7 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
                        - zenith_moon.physical_nl
                        - zenith_natural_flux[when], 1e-6)
             flux += target_natural_flux[index] + target_moon.physical_nl
-            sky_mag = nl_to_mag(flux * filter_factor)
+            sky_mag = nl_to_mag(flux * target.filter_factor)
 
             # The seeing model is uncalibrated and known to run OPTIMISTIC
             # (1.21 predicted where 3.16 was measured), so the yield is taken
@@ -615,8 +706,11 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             value = hourly_yield(airmass=airmass, sky_mag=sky_mag,
                                  seeing_arcsec=seeing,
                                  k_total=k_hour, alpha=target.alpha,
-                                 difficulty=target.difficulty)
+                                 difficulty=target.difficulty,
+                                 k_aerosol_zenith=aerosol_zenith)
             conditional += value * weights[index]
+            clean += value * weights[index] * 10 ** (
+                0.8 * (aerosol_airmass * (airmass - 1) + aerosol_zenith))
             expected += value * weights[index] * usable_probability[index]
             if value > best_value:
                 best_value, best = value, when
@@ -624,14 +718,17 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             # The recommendation is worth little if it cannot say why.
             gate = SKY_GATE.get(target.difficulty, 20.0)
             extinction_loss = 1 - 10 ** (-0.8 * k_hour * (airmass - 1))
+            aerosol_loss = 1 - 10 ** (-0.8 * aerosol_zenith)
             background_loss = 1 - min(1.0, 10 ** (0.4 * (sky_mag - epoch_floor())))
             moon_up = moon[when].altitude > 0
             if value <= 0.0:
                 limiting = "cielo"
                 why = (f"cielo a {sky_mag:.1f}, por debajo del corte de "
                        f"{gate:.1f} de su clase"
-                       + (f" (medido en {NARROWBAND_REFERENCE}; con OIII sale "
-                          f"peor)" if target.difficulty == "narrowband" else "")
+                       + (f" (medido en {target.line_filter}; con "
+                          + ("Ha sale mejor)" if target.line_filter == PLANETARY_FILTER
+                             else "OIII sale peor)")
+                          if target.difficulty == "narrowband" else "")
                        + (f"; la Luna esta a {separations[index]:.0f} grados"
                           if moon_up else ""))
             # A moonless sky sitting at its own natural floor is not a
@@ -639,20 +736,27 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
             # year is true against a bare-floor reference and useless to act
             # on. It only counts as limiting when something PUT it there.
             elif (background_loss > extinction_loss
-                  and background_loss > (0.12 if moon_up else 0.38)):
+                  and background_loss > (PERDIDA_NOTABLE if moon_up else 0.38)):
                 limiting = "luna" if moon_up else "fondo"
                 why = (f"el fondo a {sky_mag:.1f} le quita "
                        f"{background_loss*100:.0f} % del rendimiento"
                        + (f", con la Luna a {separations[index]:.0f} grados"
                           if moon_up else " (crepusculo)"))
-            elif extinction_loss > 0.12:
+            elif extinction_loss > PERDIDA_NOTABLE:
                 limiting = "altura"
                 why = (f"a {altitude:.0f} grados la masa de aire {airmass:.2f} "
                        f"se lleva {extinction_loss*100:.0f} %")
+            # El ultimo a proposito: la web no tiene letra para el y lo publica como
+            # "ninguno" (`webexport.LIMITA_CODIGO`); delante taparia a la altura.
+            elif aerosol_loss > PERDIDA_NOTABLE:
+                limiting = "aerosol"
+                why = f"el aerosol se lleva {aerosol_loss*100:.0f} % ya en el cenit"
             else:
                 limiting = "ninguno"
                 why = (f"hora limpia: cielo natural {sky_mag:.1f} a "
                        f"{altitude:.0f} grados, nada la estorba")
+            if limiting in ("luna", "fondo", "altura") and aerosol_loss > PERDIDA_NOTABLE:
+                why += f"; el aerosol, aparte, un {aerosol_loss*100:.0f} % ya en el cenit"
 
             trace.append({"alt": round(altitude, 1),
                           "az": round(float(azimuths[index]), 1),
@@ -662,24 +766,37 @@ def evaluate_night(targets: list[Target], times: list[dt.datetime],
                           "gate_ok": value > 0.0, "too_low": False,
                           "limiting": limiting, "why": why})
 
+        another_night = (target.difficulty == "narrowband"
+                         and target.line_filter == PLANETARY_FILTER
+                         and planetary_another_night(aerosol_factor))
         results.append(TargetNight(
             target=target,
+            another_night=another_night,
             q_conditional=conditional,
             q_expected=expected,
             hours_above_minimum=hours,
             max_altitude=float(altitudes.max()),
             min_moon_separation=float(separations.min()),
             best_hour=best,
-            reason=_reason(target, conditional, hours, float(separations.min()),
-                           transparency, turbulence),
+            reason=_reason(target, conditional, clean, hours,
+                           float(separations.min()), transparency, turbulence,
+                           aerosol_factor if another_night else None),
             trace=trace,
         ))
     return sorted(results, key=lambda r: r.q_expected, reverse=True)
 
 
-def _reason(target: Target, conditional: float, hours: float,
-            moon_separation: float, transparency, turbulence) -> str:
-    """Every verdict carries its why, in one sentence."""
+def _reason(target: Target, conditional: float, clean: float, hours: float,
+            moon_separation: float, transparency, turbulence,
+            aerosol_factor: float | None = None) -> str:
+    """Every verdict carries its why, in one sentence.
+
+    `clean` son las mismas horas sin aerosol: con ellas se decide si la culpa es del cielo
+    o de la altura, que no la tienen de la bruma.
+    """
+    # El de Ha no se nombra porque es el de serie de la banda estrecha.
+    oiii = (target.difficulty == "narrowband"
+            and target.line_filter == PLANETARY_FILTER)
     if hours == 0:
         return f"no sube de {MIN_ALTITUDE:.0f} grados esta noche"
     if moon_separation < 30 and target.difficulty == "extremo_contraste":
@@ -688,10 +805,21 @@ def _reason(target: Target, conditional: float, hours: float,
         return "calima: los objetos extensos y débiles no cuajan"
     if target.alpha >= 1.0 and turbulence and turbulence.tercile == "desfavorable":
         return f"seeing {turbulence.tercile}: los detalles finos se pierden"
-    if conditional <= 0.01:
+    if clean <= 0.01:
         gate = SKY_GATE.get(target.difficulty, 20.0)
+        if oiii:
+            # "Esta clase no cuaja" seria falso: las de Ha, misma clase, cuajan.
+            return (f"en OIII el cielo no llega a {gate:.1f} mag/arcsec2 esta "
+                    f"noche: las planetarias grandes no cuajan")
         return (f"el cielo no baja de {gate:.1f} mag/arcsec2 esta noche: "
                 f"esta clase no cuaja")
-    if conditional < 0.3:
+    if clean < 0.3:
         return "poca altura o cielo demasiado brillante para rendir"
-    return f"{conditional:.1f} h equivalentes si despeja"
+    if aerosol_factor is not None:
+        return (f"{conditional:.1f} h equivalentes en OIII si despeja, ya contado el aerosol, "
+                f"que pide {aerosol_factor:.1f} veces el tiempo de una noche sin él: mejor otra")
+    aerosol_loss = 1 - conditional / clean
+    return (f"{conditional:.1f} h equivalentes"
+            + (" en OIII" if oiii else "") + " si despeja"
+            + (f", ya descontado el {aerosol_loss*100:.0f} % que quita el aerosol"
+               if aerosol_loss > PERDIDA_NOTABLE else ""))
