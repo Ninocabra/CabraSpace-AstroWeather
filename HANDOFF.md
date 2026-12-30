@@ -24,7 +24,7 @@ Pendiente de aquí:
 
 Decisiones de Nino abiertas (29-12):
 - **D2** (factor 0,20 del OIII frente a la Luna): sin medir, probablemente exagerado; lo usan la lista y los consejos.
-- **D3** (permiso de AstroCamp para guardar sus 2 ultimas fotos en un repo publico): N11 no se publica sin su respuesta.
+- **D3** (permiso de AstroCamp para guardar sus 2 ultimas fotos en un repo publico): Nino dijo «Ok con D3» el 30-12-2026. N11 unida con `main` y probada ese dia; ramas sin subir: motor y web `n11-camara` (web v=87), README del repo de datos `n11-readme` en `wt-n11-datos` (la foto es de AstroCamp, fuera de la CC BY). Subirlas espera el si de Nino a publicar.
 - **D4** (camara cada minuto con una funcion en Vercel): opcional, sin probar.
 - **D5** (noches con polvo): HECHO y publicado (`1643220`). El consejo exageraba en 15 de 18 noches turbias; ahora lista y consejo dejan las planetarias grandes para otra noche solo si el aerosol pide 2,5 veces mas tiempo en OIII.
 - **D6** (grafica de seeing hora a hora): avisar de que sus cambios dentro de la noche no estan comprobados (C3).
