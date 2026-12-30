@@ -16,8 +16,8 @@ Pendiente de aquí:
 - **C3** (evolución dentro de la noche): decir si el seeing o la transparencia mejoran o empeoran con las horas.
 - **C4** (vista de Nino): los textos nuevos en `cabraspace.com/astroforecast.html`, ES y EN.
 
-### Ramas del 29-12 por la tarde, SIN publicar (solo en PC_Cabra)
-- **N11** (camara): publicada el 30-12-2026 con el si de Nino. La foto la deja el motor (`webcamera.py`) en la rama `camara` del repo de datos (un solo commit, 2 fotos, cada ~30 min) y la web la lee de ahi. Causa: `images.weserv.nl` ya no acepta el puerto 85 y lo disfraza de fallo de DNS.
+### Trabajo del 29-12 por la tarde y del 30-12 (sin publicar solo C3)
+- **N11** (camara): publicada el 30-12-2026 con el si de Nino. La foto la deja el motor (`webcamera.py`) en la rama `camara` del repo de datos (un solo commit, 2 fotos, cada ~30 min) y la web la lee de ahi. Causa: `images.weserv.nl` ya no acepta el puerto 85 y lo disfraza de fallo de DNS. Web `60d6a73` (v=87), README del repo de datos `6544abf`. Comprobada en ES y EN con dos pasadas reales. Falta ver una foto de noche; en las copias sin `data/` fallan 16 pruebas por falta de datos, no por codigo.
 - **C2 y D5** (planetarias grandes en OIII y noches con polvo): **PUBLICADAS** el 29-12-2026 (`dc8bbc2`), pasada forzada en verde y web comprobada. Al unir esta rama vale el texto de C2 de `main`. Bateria con el archivo completo: 2.345 pasan, 2 saltadas.
 - **D11** (`test_webexport.py` en Windows con el archivo completo): DuckDB 1.5.5 se cierra a veces con «access violation» tras varios `build()` en el mismo proceso, tambien con el codigo anterior (`33bc310`); una prueba por proceso pasa. No es falta de memoria (68 GB libres). Causa sin buscar; en Actions, las ultimas 100 pasadas en verde.
 - **C3** (evolucion de la noche): medido y NEGATIVO, no se publica consejo; estudio en la rama `c3-evolucion-noche`, en `wt-c3-motor`.
