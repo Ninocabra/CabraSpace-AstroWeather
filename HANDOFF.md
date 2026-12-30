@@ -17,14 +17,14 @@ Pendiente de aquí:
 - **C4** (vista de Nino): los textos nuevos en `cabraspace.com/astroforecast.html`, ES y EN.
 
 ### Ramas del 29-12 por la tarde, SIN publicar (solo en PC_Cabra)
-- **N11** (camara): rama `n11-camara` en `wt-n11-motor` y en `wt-n11-web`. Causa: `images.weserv.nl` ya no acepta el puerto 85 y lo disfraza de fallo de DNS. Ahora la foto la deja el motor en la rama `camara` del repo de datos (un solo commit, 2 fotos, cada ~30 min). Orden: motor a `main`, esperar una pasada, comprobar que `camara.json` da 200, y despues la web. Falta: subida real desde Actions, foto de noche y ajustar el README del repo de datos.
+- **N11** (camara): publicada el 30-12-2026 con el si de Nino. La foto la deja el motor (`webcamera.py`) en la rama `camara` del repo de datos (un solo commit, 2 fotos, cada ~30 min) y la web la lee de ahi. Causa: `images.weserv.nl` ya no acepta el puerto 85 y lo disfraza de fallo de DNS.
 - **C2 y D5** (planetarias grandes en OIII y noches con polvo): **PUBLICADAS** el 29-12-2026 (`dc8bbc2`), pasada forzada en verde y web comprobada. Al unir esta rama vale el texto de C2 de `main`. Bateria con el archivo completo: 2.345 pasan, 2 saltadas.
 - **D11** (`test_webexport.py` en Windows con el archivo completo): DuckDB 1.5.5 se cierra a veces con «access violation» tras varios `build()` en el mismo proceso, tambien con el codigo anterior (`33bc310`); una prueba por proceso pasa. No es falta de memoria (68 GB libres). Causa sin buscar; en Actions, las ultimas 100 pasadas en verde.
 - **C3** (evolucion de la noche): medido y NEGATIVO, no se publica consejo; estudio en la rama `c3-evolucion-noche`, en `wt-c3-motor`.
 
 Decisiones de Nino abiertas (29-12):
 - **D2** (factor 0,20 del OIII frente a la Luna): sin medir, probablemente exagerado; lo usan la lista y los consejos.
-- **D3** (permiso de AstroCamp para guardar sus 2 ultimas fotos en un repo publico): Nino dijo «Ok con D3» el 30-12-2026. N11 unida con `main` y probada ese dia; ramas sin subir: motor y web `n11-camara` (web v=87), README del repo de datos `n11-readme` en `wt-n11-datos` (la foto es de AstroCamp, fuera de la CC BY). Subirlas espera el si de Nino a publicar.
+- **D3** (permiso de AstroCamp para guardar sus 2 ultimas fotos en un repo publico): **CONCEDIDO**, lo confirma Nino el 30-12-2026.
 - **D4** (camara cada minuto con una funcion en Vercel): opcional, sin probar.
 - **D5** (noches con polvo): HECHO y publicado (`1643220`). El consejo exageraba en 15 de 18 noches turbias; ahora lista y consejo dejan las planetarias grandes para otra noche solo si el aerosol pide 2,5 veces mas tiempo en OIII.
 - **D6** (grafica de seeing hora a hora): avisar de que sus cambios dentro de la noche no estan comprobados (C3).
